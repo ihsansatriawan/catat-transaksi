@@ -1,0 +1,111 @@
+import { formatTimestamp, renderOutcomeText, renderPreviewText } from "./format.js";
+import { parseTransaction, type ParsedTransaction } from "./parser.js";
+import { PreviewStore } from "./previews.js";
+import type {
+  Admin,
+  ButtonAction,
+  Channel,
+  Clock,
+  Config,
+  IncomingMessage,
+  TransactionRow,
+  TransactionStore,
+} from "./types.js";
+
+export type CoreDeps = {
+  channel: Channel;
+  store: TransactionStore;
+  clock: Clock;
+  config: Config;
+};
+
+export type Core = {
+  handleIncomingMessage(event: IncomingMessage): Promise<void>;
+  handleButtonAction(event: ButtonAction): Promise<void>;
+};
+
+const SAVED = "✅ Tersimpan";
+const CANCELLED = "❌ Dibatalkan";
+
+export function createCore({ channel, store, clock, config }: CoreDeps): Core {
+  const previews = new PreviewStore();
+
+  return {
+    async handleIncomingMessage(event) {
+      const admin = findAdmin(config, event.senderId);
+      if (!admin) return;
+
+      const result = parseTransaction(config, event.text);
+      if (!result.ok) {
+        await channel.sendText(event.chatId, `Pesan tidak dikenali. ${result.error}`);
+        return;
+      }
+
+      const row = buildRow(event, admin, result.transaction);
+      previews.set({
+        row,
+        parsed: result.transaction,
+        senderId: event.senderId,
+        chatId: event.chatId,
+        createdAt: clock.now(),
+      });
+
+      await channel.showPreview(event.chatId, {
+        transactionId: row.id,
+        text: renderPreviewText(result.transaction),
+        actions: [
+          { id: "save", label: "Simpan" },
+          { id: "cancel", label: "Batal" },
+        ],
+      });
+    },
+
+    async handleButtonAction(event) {
+      const admin = findAdmin(config, event.senderId);
+      if (!admin) return;
+
+      const preview = previews.get(event.transactionId);
+      if (!preview) return;
+
+      if (event.action === "cancel") {
+        previews.delete(event.transactionId);
+        await channel.showOutcome(event.chatId, {
+          transactionId: event.transactionId,
+          text: renderOutcomeText(CANCELLED, preview.parsed),
+        });
+        return;
+      }
+
+      if (event.action === "save") {
+        if (!(await store.exists(preview.row.id))) {
+          await store.append(preview.row);
+        }
+        previews.delete(event.transactionId);
+        await channel.showOutcome(event.chatId, {
+          transactionId: event.transactionId,
+          text: renderOutcomeText(SAVED, preview.parsed),
+        });
+      }
+    },
+  };
+}
+
+function findAdmin(config: Config, senderId: string): Admin | undefined {
+  return config.admins.find((admin) => admin.telegramUserId === senderId);
+}
+
+function buildRow(event: IncomingMessage, admin: Admin, transaction: ParsedTransaction): TransactionRow {
+  return {
+    id: `${event.channel}:${event.chatId}:${event.messageId}`,
+    timestamp: formatTimestamp(event.sentAt),
+    adminId: admin.id,
+    type: transaction.type.id,
+    account: transaction.account.name,
+    ...(transaction.destination ? { destination: transaction.destination.name } : {}),
+    amount: transaction.amount,
+    ...(transaction.fee !== undefined ? { fee: transaction.fee } : {}),
+    ...(transaction.note !== undefined ? { note: transaction.note } : {}),
+    rawMessage: event.text,
+    parser: "RULE_BASED",
+  };
+}
