@@ -20,7 +20,7 @@ export type Destination = {
 /** The kinds of value a Transaction field can hold. */
 export type FieldKind = "account" | "destination" | "amount" | "fee";
 
-export type NoteRequirement = "optional" | "required" | "none";
+export type NoteRequirement = "optional" | "required";
 
 export type TransactionType = {
   id: string;
