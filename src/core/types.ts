@@ -1,0 +1,119 @@
+export type AccountKind = "bank" | "cash";
+export type DestinationKind = "bank" | "ewallet";
+
+export type Account = {
+  id: string;
+  name: string;
+  kind: AccountKind;
+  aliases: string[];
+};
+
+export type Destination = {
+  id: string;
+  name: string;
+  kind: DestinationKind;
+  aliases: string[];
+};
+
+/** The kinds of value a Transaction field can hold. */
+export type FieldKind = "account" | "destination" | "amount" | "fee";
+
+export type NoteRequirement = "optional" | "required" | "none";
+
+export type TransactionType = {
+  id: string;
+  keyword: string;
+  aliases: string[];
+  /** Fields read from the message, in order. Any leftover tokens become the Note. */
+  fields: FieldKind[];
+  note: NoteRequirement;
+};
+
+export type Admin = {
+  id: string;
+  name: string;
+  telegramUserId: string;
+};
+
+export type SheetConfig = {
+  name: string;
+  columns: string[];
+};
+
+export type Config = {
+  transactionTypes: TransactionType[];
+  accounts: Account[];
+  destinations: Destination[];
+  sheet: SheetConfig;
+  admins: Admin[];
+};
+
+export type Parser = "RULE_BASED" | "LLM";
+
+export type TransactionRow = {
+  id: string;
+  /** `yyyy-MM-dd HH:mm:ss` in Asia/Jakarta, the time the message was sent. */
+  timestamp: string;
+  adminId: string;
+  type: string;
+  account: string;
+  destination?: string;
+  amount: number;
+  fee?: number;
+  note?: string;
+  rawMessage: string;
+  parser: Parser;
+};
+
+export type IncomingMessage = {
+  channel: string;
+  chatId: string;
+  chatType: "private" | "group";
+  messageId: string;
+  senderId: string;
+  kind: "text" | "edited" | "unsupported";
+  text: string;
+  sentAt: Date;
+};
+
+export type ButtonActionName = "save" | "cancel" | "retry";
+
+export type ButtonAction = {
+  channel: string;
+  chatId: string;
+  senderId: string;
+  action: ButtonActionName;
+  transactionId: string;
+};
+
+export type PreviewAction = {
+  id: "save" | "cancel";
+  label: string;
+};
+
+export type PreviewMessage = {
+  transactionId: string;
+  text: string;
+  actions: PreviewAction[];
+};
+
+export type OutcomeMessage = {
+  transactionId: string;
+  text: string;
+};
+
+/** The core's outgoing requests, implemented by each Channel adapter. */
+export interface Channel {
+  sendText(chatId: string, text: string): Promise<void>;
+  showPreview(chatId: string, preview: PreviewMessage): Promise<void>;
+  showOutcome(chatId: string, outcome: OutcomeMessage): Promise<void>;
+}
+
+export interface TransactionStore {
+  exists(transactionId: string): Promise<boolean>;
+  append(row: TransactionRow): Promise<void>;
+}
+
+export interface Clock {
+  now(): Date;
+}
