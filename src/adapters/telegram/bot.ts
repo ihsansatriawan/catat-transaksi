@@ -8,6 +8,7 @@ export type CreateTelegramBotOptions = {
   config: Config;
   store: TransactionStore;
   token: string;
+  previewTtlMs: number;
 };
 
 const ACTIONS: ButtonActionName[] = ["save", "cancel", "retry"];
@@ -16,10 +17,10 @@ const ACTIONS: ButtonActionName[] = ["save", "cancel", "retry"];
  * Builds the Telegram adapter. grammY long polling handles updates one at a time,
  * which is what serializes saves (ADR 0002).
  */
-export function createTelegramBot({ config, store, token }: CreateTelegramBotOptions): Bot {
+export function createTelegramBot({ config, store, token, previewTtlMs }: CreateTelegramBotOptions): Bot {
   const bot = new Bot(token);
   const channel = createTelegramChannel(bot);
-  const core = createCore({ channel, store, clock: systemClock, config });
+  const core = createCore({ channel, store, clock: systemClock, config, previewTtlMs });
 
   bot.on("message", async (ctx) => {
     const message = ctx.message;

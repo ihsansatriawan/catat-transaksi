@@ -6,7 +6,12 @@ import { config } from "./config/index.js";
 async function main(): Promise<void> {
   const env = loadEnv();
   const store = createGoogleSheetsStore(env, config.sheet);
-  const bot = createTelegramBot({ config, store, token: env.TELEGRAM_BOT_TOKEN });
+  const bot = createTelegramBot({
+    config,
+    store,
+    token: env.TELEGRAM_BOT_TOKEN,
+    previewTtlMs: env.PREVIEW_TTL_MS,
+  });
   await bot.start();
 }
 

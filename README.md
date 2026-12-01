@@ -45,6 +45,7 @@ This is the first slice: only the **Transfer** type with whole `rb`/`jt` amounts
    | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | `client_email` from the service account JSON key. |
    | `GOOGLE_PRIVATE_KEY` | `private_key` from the JSON key, on one line with the `\n` escapes kept. |
    | `SPREADSHEET_ID` | The ID from the spreadsheet URL: `https://docs.google.com/spreadsheets/d/<ID>/edit`. |
+   | `PREVIEW_TTL_MS` | How long a Preview stays open before it expires, in milliseconds. Defaults to `300000` (5 minutes). |
 
 6. Add yourself to the Admin allowlist in [`src/config/admins.ts`](src/config/admins.ts): set your `id`, `name` and `telegramUserId`. To find your Telegram user ID, message [@userinfobot](https://t.me/userinfobot).
 
