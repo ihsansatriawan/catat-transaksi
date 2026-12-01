@@ -1,0 +1,222 @@
+import { describe, expect, it } from "vitest";
+import { createCore } from "../src/core/core.js";
+import type { IncomingMessage } from "../src/core/types.js";
+import {
+  createTestConfig,
+  FakeClock,
+  InMemoryStore,
+  RecordingChannel,
+  TEST_ADMIN,
+} from "./fakes.js";
+
+const SENT_AT = new Date("2024-01-01T00:00:00Z");
+const TRANSACTION_ID = "telegram:123:42";
+
+function createHarness() {
+  const channel = new RecordingChannel();
+  const store = new InMemoryStore();
+  const clock = new FakeClock();
+  const core = createCore({ channel, store, clock, config: createTestConfig() });
+  return { core, channel, store, clock };
+}
+
+function incoming(overrides: Partial<IncomingMessage> = {}): IncomingMessage {
+  return {
+    channel: "telegram",
+    chatId: "123",
+    chatType: "private",
+    messageId: "42",
+    senderId: TEST_ADMIN.telegramUserId,
+    kind: "text",
+    text: "trf bri bca 500rb 5rb",
+    sentAt: SENT_AT,
+    ...overrides,
+  };
+}
+
+describe("incoming message", () => {
+  it("shows a Preview for a valid Transfer from a configured Admin", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming());
+
+    expect(channel.previews).toEqual([
+      {
+        chatId: "123",
+        preview: {
+          transactionId: TRANSACTION_ID,
+          text: "TRANSFER · BRI → BCA\nAmount Rp500.000 · Fee Rp5.000\nNote: -",
+          actions: [
+            { id: "save", label: "Simpan" },
+            { id: "cancel", label: "Batal" },
+          ],
+        },
+      },
+    ]);
+    expect(store.rows).toHaveLength(0);
+    expect(channel.texts).toHaveLength(0);
+  });
+
+  it("accepts plain digits and whole rb/jt amounts", async () => {
+    const digits = createHarness();
+    await digits.core.handleIncomingMessage(incoming({ text: "trf bri bca 500000 5rb" }));
+    expect(digits.channel.previews[0]!.preview.text).toContain("Amount Rp500.000 · Fee Rp5.000");
+
+    const millions = createHarness();
+    await millions.core.handleIncomingMessage(incoming({ text: "trf bri bca 2jt 5rb" }));
+    expect(millions.channel.previews[0]!.preview.text).toContain("Amount Rp2.000.000 · Fee Rp5.000");
+  });
+
+  it("keeps the note after the last field", async () => {
+    const { core, channel } = createHarness();
+    await core.handleIncomingMessage(incoming({ text: "trf bri bca 500rb 5rb titipan bu ani" }));
+    expect(channel.previews[0]!.preview.text).toContain("Note: titipan bu ani");
+  });
+
+  it("matches the keyword and aliases case-insensitively", async () => {
+    const { core, channel } = createHarness();
+    await core.handleIncomingMessage(incoming({ text: "TRF BRI BCA 500rb 5rb" }));
+    expect(channel.previews).toHaveLength(1);
+  });
+
+  it("ignores a message from a sender who is not a configured Admin", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming({ senderId: "999" }));
+    expect(channel.texts).toHaveLength(0);
+    expect(channel.previews).toHaveLength(0);
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it("replies with an Indonesian error and saves nothing when the message cannot be parsed", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming({ text: "halo apa kabar" }));
+    expect(channel.texts).toHaveLength(1);
+    expect(channel.texts[0]!.text).toMatch(/tidak dikenali/i);
+    expect(channel.previews).toHaveLength(0);
+    expect(store.rows).toHaveLength(0);
+  });
+});
+
+describe("button action", () => {
+  async function createPreview() {
+    const harness = createHarness();
+    await harness.core.handleIncomingMessage(incoming());
+    return harness;
+  }
+
+  it("appends the row and shows Tersimpan when the Admin presses Simpan", async () => {
+    const { core, channel, store } = await createPreview();
+    await core.handleButtonAction({
+      channel: "telegram",
+      chatId: "123",
+      senderId: TEST_ADMIN.telegramUserId,
+      action: "save",
+      transactionId: TRANSACTION_ID,
+    });
+
+    expect(store.rows).toEqual([
+      {
+        id: TRANSACTION_ID,
+        timestamp: "2024-01-01 07:00:00",
+        adminId: "budi",
+        type: "TRANSFER",
+        account: "BRI",
+        destination: "BCA",
+        amount: 500000,
+        fee: 5000,
+        rawMessage: "trf bri bca 500rb 5rb",
+        parser: "RULE_BASED",
+      },
+    ]);
+    expect(channel.outcomes[0]!.outcome.text).toBe(
+      "✅ Tersimpan\nTRANSFER · BRI → BCA\nAmount Rp500.000 · Fee Rp5.000\nNote: -",
+    );
+  });
+
+  it("saves nothing and shows Dibatalkan when the Admin presses Batal", async () => {
+    const { core, channel, store } = await createPreview();
+    await core.handleButtonAction({
+      channel: "telegram",
+      chatId: "123",
+      senderId: TEST_ADMIN.telegramUserId,
+      action: "cancel",
+      transactionId: TRANSACTION_ID,
+    });
+
+    expect(store.rows).toHaveLength(0);
+    expect(channel.outcomes[0]!.outcome.text).toBe(
+      "❌ Dibatalkan\nTRANSFER · BRI → BCA\nAmount Rp500.000 · Fee Rp5.000\nNote: -",
+    );
+  });
+
+  it("does not append a duplicate when the Transaction ID already exists", async () => {
+    const { core, channel, store } = await createPreview();
+    store.rows.push({
+      id: TRANSACTION_ID,
+      timestamp: "2024-01-01 07:00:00",
+      adminId: "budi",
+      type: "TRANSFER",
+      account: "BRI",
+      destination: "BCA",
+      amount: 500000,
+      fee: 5000,
+      rawMessage: "trf bri bca 500rb 5rb",
+      parser: "RULE_BASED",
+    });
+
+    await core.handleButtonAction({
+      channel: "telegram",
+      chatId: "123",
+      senderId: TEST_ADMIN.telegramUserId,
+      action: "save",
+      transactionId: TRANSACTION_ID,
+    });
+
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("Tersimpan");
+  });
+
+  it("appends exactly one row when Simpan is pressed twice", async () => {
+    const { core, store } = await createPreview();
+    const action = {
+      channel: "telegram",
+      chatId: "123",
+      senderId: TEST_ADMIN.telegramUserId,
+      action: "save" as const,
+      transactionId: TRANSACTION_ID,
+    };
+    await core.handleButtonAction(action);
+    await core.handleButtonAction(action);
+    expect(store.rows).toHaveLength(1);
+  });
+
+  it("shows no outcome when the append fails", async () => {
+    const { core, channel, store } = await createPreview();
+    store.append = async () => {
+      throw new Error("sheet down");
+    };
+
+    await expect(
+      core.handleButtonAction({
+        channel: "telegram",
+        chatId: "123",
+        senderId: TEST_ADMIN.telegramUserId,
+        action: "save",
+        transactionId: TRANSACTION_ID,
+      }),
+    ).rejects.toThrow("sheet down");
+    expect(channel.outcomes).toHaveLength(0);
+  });
+
+  it("ignores a button action from a sender who is not a configured Admin", async () => {
+    const { core, channel, store } = await createPreview();
+    await core.handleButtonAction({
+      channel: "telegram",
+      chatId: "123",
+      senderId: "999",
+      action: "save",
+      transactionId: TRANSACTION_ID,
+    });
+    expect(store.rows).toHaveLength(0);
+    expect(channel.outcomes).toHaveLength(0);
+  });
+});

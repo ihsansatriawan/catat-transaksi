@@ -1,0 +1,75 @@
+import { accounts } from "../src/config/accounts.js";
+import { destinations } from "../src/config/destinations.js";
+import { sheet } from "../src/config/sheets.js";
+import { transactionTypes } from "../src/config/transactions.js";
+import type {
+  Channel,
+  Clock,
+  Config,
+  OutcomeMessage,
+  PreviewMessage,
+  TransactionRow,
+  TransactionStore,
+} from "../src/core/types.js";
+
+export const TEST_ADMIN = { id: "budi", name: "Budi", telegramUserId: "111" };
+
+export function createTestConfig(): Config {
+  return {
+    transactionTypes,
+    accounts,
+    destinations,
+    sheet,
+    admins: [TEST_ADMIN],
+  };
+}
+
+export class RecordingChannel implements Channel {
+  readonly texts: { chatId: string; text: string }[] = [];
+  readonly previews: { chatId: string; preview: PreviewMessage }[] = [];
+  readonly outcomes: { chatId: string; outcome: OutcomeMessage }[] = [];
+
+  async sendText(chatId: string, text: string): Promise<void> {
+    this.texts.push({ chatId, text });
+  }
+
+  async showPreview(chatId: string, preview: PreviewMessage): Promise<void> {
+    this.previews.push({ chatId, preview });
+  }
+
+  async showOutcome(chatId: string, outcome: OutcomeMessage): Promise<void> {
+    this.outcomes.push({ chatId, outcome });
+  }
+}
+
+export class InMemoryStore implements TransactionStore {
+  readonly rows: TransactionRow[] = [];
+
+  async exists(transactionId: string): Promise<boolean> {
+    return this.rows.some((row) => row.id === transactionId);
+  }
+
+  async append(row: TransactionRow): Promise<void> {
+    this.rows.push(row);
+  }
+}
+
+export class FakeClock implements Clock {
+  private current: Date;
+
+  constructor(initial: Date = new Date("2024-01-01T00:00:00Z")) {
+    this.current = initial;
+  }
+
+  now(): Date {
+    return this.current;
+  }
+
+  set(date: Date): void {
+    this.current = date;
+  }
+
+  advance(ms: number): void {
+    this.current = new Date(this.current.getTime() + ms);
+  }
+}
