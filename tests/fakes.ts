@@ -7,6 +7,9 @@ import type {
   Channel,
   Clock,
   Config,
+  ExtractionRequest,
+  ExtractionResult,
+  Extractor,
   IncomingMessage,
   OutcomeMessage,
   PreviewMessage,
@@ -112,11 +115,36 @@ export class FakeClock implements Clock {
 export const SENT_AT = new Date("2024-01-01T00:00:00Z");
 export const PREVIEW_TTL_MS = 5 * 60 * 1000;
 
-export function createHarness(config: Config = createTestConfig()) {
+/** A prepared Extractor result, or a thrown error, for the LLM fallback tests. */
+export class StubExtractor implements Extractor {
+  readonly requests: ExtractionRequest[] = [];
+  private result: ExtractionResult;
+  private failure: Error | undefined;
+
+  constructor(result: ExtractionResult = { kind: "error", message: "no result prepared" }) {
+    this.result = result;
+  }
+
+  setResult(result: ExtractionResult): void {
+    this.result = result;
+  }
+
+  setFailure(error: Error): void {
+    this.failure = error;
+  }
+
+  async extract(request: ExtractionRequest): Promise<ExtractionResult> {
+    this.requests.push(request);
+    if (this.failure) throw this.failure;
+    return this.result;
+  }
+}
+
+export function createHarness(config: Config = createTestConfig(), extractor?: Extractor) {
   const channel = new RecordingChannel();
   const store = new InMemoryStore();
   const clock = new FakeClock();
-  const core = createCore({ channel, store, clock, config, previewTtlMs: PREVIEW_TTL_MS });
+  const core = createCore({ channel, store, clock, config, previewTtlMs: PREVIEW_TTL_MS, extractor });
   return { core, channel, store, clock };
 }
 

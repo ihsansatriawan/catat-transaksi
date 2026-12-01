@@ -1,3 +1,5 @@
+import type { TransactionCandidate } from "./validation.js";
+
 export type AccountKind = "bank" | "cash";
 export type DestinationKind = "bank" | "ewallet";
 
@@ -53,6 +55,36 @@ export type Config = {
 };
 
 export type Parser = "RULE_BASED" | "LLM";
+
+/** The allowed vocabulary handed to the Extractor, derived from configuration. */
+export type ExtractionVocabulary = {
+  types: { id: string; keyword: string; aliases: string[] }[];
+  accounts: { id: string; name: string; kind: AccountKind; aliases: string[] }[];
+  destinations: { id: string; name: string; kind: DestinationKind; aliases: string[] }[];
+};
+
+/** What the Extractor is told: the raw message, the rule-based errors, and the allowed vocabulary. */
+export type ExtractionRequest = {
+  rawMessage: string;
+  errors: string[];
+  vocabulary: ExtractionVocabulary;
+};
+
+/**
+ * What the Extractor can report. A candidate still goes through the shared
+ * validator; `missing` and `multiple` are the Extractor's own findings.
+ */
+export type ExtractionResult =
+  | { kind: "transaction"; candidate: TransactionCandidate }
+  | { kind: "missing"; fields: string[] }
+  | { kind: "multiple" }
+  | { kind: "error"; message: string }
+  | { kind: "timeout" };
+
+/** The LLM fallback port. Implemented by the OpenRouter adapter. */
+export interface Extractor {
+  extract(request: ExtractionRequest): Promise<ExtractionResult>;
+}
 
 export type TransactionRow = {
   id: string;
