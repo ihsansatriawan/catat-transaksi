@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createCore } from "../src/core/core.js";
-import type { ButtonAction, Config, IncomingMessage, TransactionRow } from "../src/core/types.js";
+import type { ButtonAction, Config, IncomingMessage } from "../src/core/types.js";
 import {
   createTestConfig,
   FakeClock,
@@ -41,21 +41,6 @@ function saveAction(transactionId = TRANSACTION_ID): ButtonAction {
     senderId: TEST_ADMIN.telegramUserId,
     action: "save",
     transactionId,
-  };
-}
-
-function rowFor(id: string): TransactionRow {
-  return {
-    id,
-    timestamp: "2024-01-01 07:00:00",
-    adminId: "budi",
-    type: "TRANSFER",
-    account: "BRI",
-    destination: "BCA",
-    amount: 500000,
-    fee: 5000,
-    rawMessage: "trf bri bca 500rb 5rb",
-    parser: "RULE_BASED",
   };
 }
 
@@ -117,10 +102,12 @@ describe("incoming message", () => {
     expect(channel.previews).toHaveLength(1);
   });
 
-  it("ignores a message from a sender who is not a configured Admin", async () => {
+  it("replies with the sender's user ID and does nothing else for a non-Admin private message", async () => {
     const { core, channel, store } = createHarness();
     await core.handleIncomingMessage(incoming({ senderId: "999" }));
-    expect(channel.texts).toHaveLength(0);
+    expect(channel.texts).toEqual([
+      { chatId: "123", text: "Akses ditolak. User ID kamu: 999" },
+    ]);
     expect(channel.previews).toHaveLength(0);
     expect(store.rows).toHaveLength(0);
   });
@@ -130,6 +117,42 @@ describe("incoming message", () => {
     await core.handleIncomingMessage(incoming({ text: "halo apa kabar" }));
     expect(channel.texts).toHaveLength(1);
     expect(channel.texts[0]!.text).toMatch(/tidak dikenali/i);
+    expect(channel.previews).toHaveLength(0);
+    expect(store.rows).toHaveLength(0);
+  });
+});
+
+describe("access control and non-transaction messages", () => {
+  it("stays silent in a group chat, even from an Admin", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming({ chatType: "group" }));
+    expect(channel.texts).toHaveLength(0);
+    expect(channel.previews).toHaveLength(0);
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it("stays silent in a group chat from a non-Admin, not even a rejection", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming({ chatType: "group", senderId: "999" }));
+    expect(channel.texts).toHaveLength(0);
+    expect(channel.previews).toHaveLength(0);
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it("rejects an edited message from an Admin without saving anything", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming({ kind: "edited" }));
+    expect(channel.texts).toEqual([
+      { chatId: "123", text: "edit tidak didukung, kirim pesan baru" },
+    ]);
+    expect(channel.previews).toHaveLength(0);
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it("rejects a non-text message from an Admin", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming({ kind: "unsupported", text: "" }));
+    expect(channel.texts).toEqual([{ chatId: "123", text: "hanya pesan teks" }]);
     expect(channel.previews).toHaveLength(0);
     expect(store.rows).toHaveLength(0);
   });

@@ -46,6 +46,8 @@ export class RecordingChannel implements Channel {
 
 export class InMemoryStore implements TransactionStore {
   readonly rows: TransactionRow[] = [];
+  /** The header row readHeader() returns. Set it before starting. */
+  header: string[] = [];
 
   async exists(transactionId: string): Promise<boolean> {
     return this.rows.some((row) => row.id === transactionId);
@@ -53,6 +55,10 @@ export class InMemoryStore implements TransactionStore {
 
   async append(row: TransactionRow): Promise<void> {
     this.rows.push(row);
+  }
+
+  async readHeader(): Promise<string[]> {
+    return this.header;
   }
 }
 

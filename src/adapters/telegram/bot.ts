@@ -1,7 +1,8 @@
 import { Bot } from "grammy";
+import type { Message } from "grammy/types";
 import { systemClock } from "../../core/clock.js";
 import { createCore } from "../../core/core.js";
-import type { ButtonActionName, Config, TransactionStore } from "../../core/types.js";
+import type { ButtonActionName, Config, IncomingMessage, TransactionStore } from "../../core/types.js";
 import { createTelegramChannel } from "./channel.js";
 
 export type CreateTelegramBotOptions = {
@@ -25,16 +26,13 @@ export function createTelegramBot({ config, store, token, previewTtlMs }: Create
   bot.on("message", async (ctx) => {
     const message = ctx.message;
     if (!message) return;
-    await core.handleIncomingMessage({
-      channel: "telegram",
-      chatId: String(message.chat.id),
-      chatType: message.chat.type === "private" ? "private" : "group",
-      messageId: String(message.message_id),
-      senderId: message.from ? String(message.from.id) : "",
-      kind: message.text ? "text" : "unsupported",
-      text: message.text ?? "",
-      sentAt: new Date(message.date * 1000),
-    });
+    await core.handleIncomingMessage(toIncomingMessage(message, "text"));
+  });
+
+  bot.on("edited_message", async (ctx) => {
+    const message = ctx.editedMessage;
+    if (!message) return;
+    await core.handleIncomingMessage(toIncomingMessage(message, "edited"));
   });
 
   bot.on("callback_query", async (ctx) => {
@@ -60,4 +58,19 @@ export function createTelegramBot({ config, store, token, previewTtlMs }: Create
 
 function isAction(value: string | undefined): value is ButtonActionName {
   return value !== undefined && (ACTIONS as string[]).includes(value);
+}
+
+/** Translates a Telegram message into the core's neutral incoming message. */
+function toIncomingMessage(message: Message, kind: "text" | "edited"): IncomingMessage {
+  const text = message.text ?? "";
+  return {
+    channel: "telegram",
+    chatId: String(message.chat.id),
+    chatType: message.chat.type === "private" ? "private" : "group",
+    messageId: String(message.message_id),
+    senderId: message.from ? String(message.from.id) : "",
+    kind: kind === "edited" ? "edited" : text ? "text" : "unsupported",
+    text,
+    sentAt: new Date(message.date * 1000),
+  };
 }

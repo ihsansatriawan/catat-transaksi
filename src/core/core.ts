@@ -30,14 +30,31 @@ const CANCELLED = "❌ Dibatalkan";
 const EXPIRED = "⌛ Kedaluwarsa";
 const ALREADY_SAVED = "✅ Sudah tersimpan";
 const UNKNOWN_EXPIRED = "⌛ Preview kedaluwarsa, kirim ulang pesannya";
+const EDITED_NOT_SUPPORTED = "edit tidak didukung, kirim pesan baru";
+const TEXT_ONLY = "hanya pesan teks";
 
 export function createCore({ channel, store, clock, config, previewTtlMs }: CoreDeps): Core {
   const previews = new PreviewStore();
 
   return {
     async handleIncomingMessage(event) {
+      if (event.chatType === "group") return;
+
       const admin = findAdmin(config, event.senderId);
-      if (!admin) return;
+      if (!admin) {
+        await channel.sendText(event.chatId, `Akses ditolak. User ID kamu: ${event.senderId}`);
+        return;
+      }
+
+      if (event.kind === "edited") {
+        await channel.sendText(event.chatId, EDITED_NOT_SUPPORTED);
+        return;
+      }
+
+      if (event.kind === "unsupported") {
+        await channel.sendText(event.chatId, TEXT_ONLY);
+        return;
+      }
 
       const result = parseTransaction(config, event.text);
       if (!result.ok) {
