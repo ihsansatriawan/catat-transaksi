@@ -12,7 +12,12 @@ async function main(): Promise<void> {
     config,
     store,
     startBot: async () => {
-      const bot = createTelegramBot({ config, store, token: env.TELEGRAM_BOT_TOKEN });
+      const bot = createTelegramBot({
+        config,
+        store,
+        token: env.TELEGRAM_BOT_TOKEN,
+        previewTtlMs: env.PREVIEW_TTL_MS,
+      });
       await bot.start();
     },
   });

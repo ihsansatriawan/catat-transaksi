@@ -18,6 +18,7 @@ export type CoreDeps = {
   store: TransactionStore;
   clock: Clock;
   config: Config;
+  previewTtlMs: number;
 };
 
 export type Core = {
@@ -27,11 +28,14 @@ export type Core = {
 
 const SAVED = "✅ Tersimpan";
 const CANCELLED = "❌ Dibatalkan";
+const EXPIRED = "⌛ Kedaluwarsa";
+const ALREADY_SAVED = "✅ Sudah tersimpan";
+const UNKNOWN_EXPIRED = "⌛ Preview kedaluwarsa, kirim ulang pesannya";
 const EDITED_NOT_SUPPORTED = "edit tidak didukung, kirim pesan baru";
 const TEXT_ONLY = "hanya pesan teks";
 const SENSITIVE_REPLY = "Pesan berisi data sensitif, kirim ulang tanpa PIN/OTP/nomor rekening.";
 
-export function createCore({ channel, store, clock, config }: CoreDeps): Core {
+export function createCore({ channel, store, clock, config, previewTtlMs }: CoreDeps): Core {
   const previews = new PreviewStore();
 
   return {
@@ -92,7 +96,22 @@ export function createCore({ channel, store, clock, config }: CoreDeps): Core {
       if (!admin) return;
 
       const preview = previews.get(event.transactionId);
-      if (!preview) return;
+      if (!preview) {
+        await answerUnknownPreview(event);
+        return;
+      }
+
+      // Only the Admin who sent the original message may act on its Preview.
+      if (preview.senderId !== event.senderId) return;
+
+      if (isExpired(preview.createdAt, clock.now(), previewTtlMs)) {
+        previews.delete(event.transactionId);
+        await channel.showOutcome(event.chatId, {
+          transactionId: event.transactionId,
+          text: renderOutcomeText(EXPIRED, preview.parsed),
+        });
+        return;
+      }
 
       if (event.action === "cancel") {
         previews.delete(event.transactionId);
@@ -115,6 +134,19 @@ export function createCore({ channel, store, clock, config }: CoreDeps): Core {
       }
     },
   };
+
+  /**
+   * The Preview is no longer held (expired or lost on restart), so the store is
+   * the only source of truth. It is never saved from here.
+   */
+  async function answerUnknownPreview(event: ButtonAction): Promise<void> {
+    const text = (await store.exists(event.transactionId)) ? ALREADY_SAVED : UNKNOWN_EXPIRED;
+    await channel.showOutcome(event.chatId, { transactionId: event.transactionId, text });
+  }
+}
+
+function isExpired(createdAt: Date, now: Date, ttlMs: number): boolean {
+  return now.getTime() - createdAt.getTime() >= ttlMs;
 }
 
 function findAdmin(config: Config, senderId: string): Admin | undefined {

@@ -1,23 +1,47 @@
 import { describe, expect, it, vi } from "vitest";
 import { createCore } from "../src/core/core.js";
-import type { IncomingMessage } from "../src/core/types.js";
+import type { ButtonAction, Config, IncomingMessage } from "../src/core/types.js";
 import {
   createTestConfig,
   FakeClock,
   InMemoryStore,
   RecordingChannel,
+  SECOND_ADMIN,
   TEST_ADMIN,
 } from "./fakes.js";
 
 const SENT_AT = new Date("2024-01-01T00:00:00Z");
 const TRANSACTION_ID = "telegram:123:42";
+const PREVIEW_TTL_MS = 5 * 60 * 1000;
 
-function createHarness() {
+type HarnessOptions = {
+  config?: Config;
+  previewTtlMs?: number;
+  store?: InMemoryStore;
+};
+
+function createHarness(options: HarnessOptions = {}) {
   const channel = new RecordingChannel();
-  const store = new InMemoryStore();
+  const store = options.store ?? new InMemoryStore();
   const clock = new FakeClock();
-  const core = createCore({ channel, store, clock, config: createTestConfig() });
+  const core = createCore({
+    channel,
+    store,
+    clock,
+    config: options.config ?? createTestConfig(),
+    previewTtlMs: options.previewTtlMs ?? PREVIEW_TTL_MS,
+  });
   return { core, channel, store, clock };
+}
+
+function saveAction(transactionId = TRANSACTION_ID): ButtonAction {
+  return {
+    channel: "telegram",
+    chatId: "123",
+    senderId: TEST_ADMIN.telegramUserId,
+    action: "save",
+    transactionId,
+  };
 }
 
 function incoming(overrides: Partial<IncomingMessage> = {}): IncomingMessage {
@@ -351,5 +375,108 @@ describe("button action", () => {
     });
     expect(store.rows).toHaveLength(0);
     expect(channel.outcomes).toHaveLength(0);
+  });
+});
+
+describe("preview expiry", () => {
+  it("saves when Simpan is pressed before the Preview expires", async () => {
+    const ttl = 5 * 60 * 1000;
+    const { core, store, clock } = createHarness({ previewTtlMs: ttl });
+    await core.handleIncomingMessage(incoming());
+    clock.advance(ttl - 1);
+    await core.handleButtonAction(saveAction());
+    expect(store.rows).toHaveLength(1);
+  });
+
+  it("shows Kedaluwarsa and saves nothing when Simpan is pressed after the time-to-live", async () => {
+    const ttl = 5 * 60 * 1000;
+    const { core, channel, store, clock } = createHarness({ previewTtlMs: ttl });
+    await core.handleIncomingMessage(incoming());
+    clock.advance(ttl);
+    await core.handleButtonAction(saveAction());
+    expect(store.rows).toHaveLength(0);
+    expect(channel.outcomes).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("Kedaluwarsa");
+  });
+
+  it("uses the configured time-to-live rather than a fixed one", async () => {
+    const { core, store, clock } = createHarness({ previewTtlMs: 1_000 });
+    await core.handleIncomingMessage(incoming());
+    clock.advance(1_001);
+    await core.handleButtonAction(saveAction());
+    expect(store.rows).toHaveLength(0);
+  });
+});
+
+describe("sender-only actions", () => {
+  it("does nothing when another Admin presses Simpan on someone else's Preview", async () => {
+    const config = createTestConfig({ admins: [TEST_ADMIN, SECOND_ADMIN] });
+    const { core, channel, store } = createHarness({ config });
+    await core.handleIncomingMessage(incoming({ senderId: TEST_ADMIN.telegramUserId }));
+
+    await core.handleButtonAction({ ...saveAction(), senderId: SECOND_ADMIN.telegramUserId });
+
+    expect(store.rows).toHaveLength(0);
+    expect(channel.outcomes).toHaveLength(0);
+
+    // The sender can still act on it afterwards.
+    await core.handleButtonAction(saveAction());
+    expect(store.rows).toHaveLength(1);
+  });
+});
+
+describe("several Previews at once", () => {
+  it("keeps each Preview independent when acting on one", async () => {
+    const { core, store } = createHarness();
+    await core.handleIncomingMessage(incoming({ messageId: "1", text: "trf bri bca 500rb 5rb" }));
+    await core.handleIncomingMessage(incoming({ messageId: "2", text: "trf bri bca 100rb 5rb" }));
+
+    await core.handleButtonAction(saveAction("telegram:123:1"));
+    expect(store.rows.map((row) => row.id)).toEqual(["telegram:123:1"]);
+
+    await core.handleButtonAction(saveAction("telegram:123:2"));
+    expect(store.rows.map((row) => row.id)).toEqual(["telegram:123:1", "telegram:123:2"]);
+  });
+});
+
+describe("unknown Preview after a restart", () => {
+  it("replies Sudah tersimpan when the store already holds the Transaction ID", async () => {
+    const store = new InMemoryStore();
+    const first = createHarness({ store });
+    await first.core.handleIncomingMessage(incoming());
+    await first.core.handleButtonAction(saveAction());
+    expect(store.rows).toHaveLength(1);
+
+    // A fresh core over the same store no longer holds the Preview (restart).
+    const restarted = createHarness({ store });
+    await restarted.core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(1);
+    expect(restarted.channel.outcomes).toHaveLength(1);
+    expect(restarted.channel.outcomes[0]!.outcome.text).toBe("✅ Sudah tersimpan");
+  });
+
+  it("replies Kedaluwarsa and saves nothing when the store does not hold the ID", async () => {
+    const store = new InMemoryStore();
+    const first = createHarness({ store });
+    await first.core.handleIncomingMessage(incoming());
+
+    // The Preview is gone but was never saved.
+    const restarted = createHarness({ store });
+    await restarted.core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(0);
+    expect(restarted.channel.outcomes).toHaveLength(1);
+    expect(restarted.channel.outcomes[0]!.outcome.text).toBe(
+      "⌛ Preview kedaluwarsa, kirim ulang pesannya",
+    );
+  });
+
+  it("ignores an unknown Preview pressed by a non-Admin", async () => {
+    const store = new InMemoryStore();
+    const restarted = createHarness({ store });
+    await restarted.core.handleButtonAction({ ...saveAction(), senderId: "999" });
+    expect(store.rows).toHaveLength(0);
+    expect(restarted.channel.outcomes).toHaveLength(0);
   });
 });
