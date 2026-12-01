@@ -2,7 +2,13 @@ import { Bot } from "grammy";
 import type { Message } from "grammy/types";
 import { systemClock } from "../../core/clock.js";
 import { createCore } from "../../core/core.js";
-import type { ButtonActionName, Config, IncomingMessage, TransactionStore } from "../../core/types.js";
+import type {
+  ButtonActionName,
+  Config,
+  Extractor,
+  IncomingMessage,
+  TransactionStore,
+} from "../../core/types.js";
 import { createTelegramChannel } from "./channel.js";
 
 export type CreateTelegramBotOptions = {
@@ -10,6 +16,8 @@ export type CreateTelegramBotOptions = {
   store: TransactionStore;
   token: string;
   previewTtlMs: number;
+  /** The LLM fallback. When absent, the LLM is disabled. */
+  extractor?: Extractor;
 };
 
 const ACTIONS: ButtonActionName[] = ["save", "cancel", "retry"];
@@ -18,10 +26,16 @@ const ACTIONS: ButtonActionName[] = ["save", "cancel", "retry"];
  * Builds the Telegram adapter. grammY long polling handles updates one at a time,
  * which is what serializes saves (ADR 0002).
  */
-export function createTelegramBot({ config, store, token, previewTtlMs }: CreateTelegramBotOptions): Bot {
+export function createTelegramBot({
+  config,
+  store,
+  token,
+  previewTtlMs,
+  extractor,
+}: CreateTelegramBotOptions): Bot {
   const bot = new Bot(token);
   const channel = createTelegramChannel(bot);
-  const core = createCore({ channel, store, clock: systemClock, config, previewTtlMs });
+  const core = createCore({ channel, store, clock: systemClock, config, previewTtlMs, extractor });
 
   bot.on("message", async (ctx) => {
     const message = ctx.message;
