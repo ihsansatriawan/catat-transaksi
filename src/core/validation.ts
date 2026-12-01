@@ -33,78 +33,78 @@ export const transactionCandidateSchema = z.object({
  */
 export function createTransactionSchema(config: Config) {
   return transactionCandidateSchema.superRefine((candidate, ctx) => {
-      const type = findTransactionType(config, candidate.type);
-      if (!type) {
-        addIssue(ctx, "type", `Jenis transaksi "${candidate.type}" tidak dikenal.`);
-        return;
-      }
+    const type = findTransactionType(config, candidate.type);
+    if (!type) {
+      addIssue(ctx, "type", `Jenis transaksi "${candidate.type}" tidak dikenal.`);
+      return;
+    }
 
-      const accountCount = type.fields.filter((field) => field === "account").length;
-      const needsDestination = type.fields.includes("destination");
-      const needsAmount = type.fields.includes("amount");
-      // Every Customer Transaction carries a Fee; the others never do.
-      const isCustomer = type.fields.includes("fee");
+    const accountCount = type.fields.filter((field) => field === "account").length;
+    const needsDestination = type.fields.includes("destination");
+    const needsAmount = type.fields.includes("amount");
+    // Every Customer Transaction carries a Fee; the others never do.
+    const isCustomer = type.fields.includes("fee");
 
-      const missing: string[] = [];
-      if (accountCount >= 1 && candidate.account === undefined) missing.push("account");
-      if ((accountCount >= 2 || needsDestination) && candidate.destination === undefined) {
-        missing.push("destination");
-      }
-      if (needsAmount && candidate.amount === undefined) missing.push("amount");
-      if (isCustomer && candidate.fee === undefined) missing.push("fee");
-      for (const field of missing) addIssue(ctx, field, `Field ${field} belum diisi.`);
+    const missing: string[] = [];
+    if (accountCount >= 1 && candidate.account === undefined) missing.push("account");
+    if ((accountCount >= 2 || needsDestination) && candidate.destination === undefined) {
+      missing.push("destination");
+    }
+    if (needsAmount && candidate.amount === undefined) missing.push("amount");
+    if (isCustomer && candidate.fee === undefined) missing.push("fee");
+    for (const field of missing) addIssue(ctx, field, `Field ${field} belum diisi.`);
 
-      const account = candidate.account === undefined ? undefined : findAccount(config, candidate.account);
-      if (candidate.account !== undefined && !account) {
-        addIssue(ctx, "account", `Account "${candidate.account}" tidak dikenal.`);
-      }
-      if (account && isCustomer && account.kind === "cash") {
-        addIssue(ctx, "account", "Account harus berupa bank, bukan Cash.");
-      }
+    const account = candidate.account === undefined ? undefined : findAccount(config, candidate.account);
+    if (candidate.account !== undefined && !account) {
+      addIssue(ctx, "account", `Account "${candidate.account}" tidak dikenal.`);
+    }
+    if (account && isCustomer && account.kind === "cash") {
+      addIssue(ctx, "account", "Account harus berupa bank, bukan Cash.");
+    }
 
-      if (candidate.destination !== undefined) {
-        if (type.destinationKind) {
-          const destination = findDestination(config, candidate.destination);
-          if (!destination) {
-            addIssue(ctx, "destination", `Destination "${candidate.destination}" tidak dikenal.`);
-          } else if (destination.kind !== type.destinationKind) {
-            addIssue(
-              ctx,
-              "destination",
-              `Destination "${candidate.destination}" harus berupa ${type.destinationKind}.`,
-            );
-          }
-        } else if (accountCount >= 2) {
-          const destinationAccount = findAccount(config, candidate.destination);
-          if (!destinationAccount) {
-            addIssue(ctx, "destination", `Destination "${candidate.destination}" tidak dikenal.`);
-          } else if (account && destinationAccount.id === account.id) {
-            addIssue(ctx, "destination", "Account sumber dan tujuan tidak boleh sama.");
-          }
-        } else {
-          addIssue(ctx, "destination", "Destination tidak didukung untuk jenis transaksi ini.");
+    if (candidate.destination !== undefined) {
+      if (type.destinationKind) {
+        const destination = findDestination(config, candidate.destination);
+        if (!destination) {
+          addIssue(ctx, "destination", `Destination "${candidate.destination}" tidak dikenal.`);
+        } else if (destination.kind !== type.destinationKind) {
+          addIssue(
+            ctx,
+            "destination",
+            `Destination "${candidate.destination}" harus berupa ${type.destinationKind}.`,
+          );
         }
-      }
-
-      if (candidate.amount !== undefined && !isPositiveWhole(candidate.amount)) {
-        addIssue(ctx, "amount", "Amount harus bilangan bulat positif.");
-      }
-
-      if (isCustomer && candidate.fee !== undefined) {
-        if (!isNonNegativeWhole(candidate.fee)) {
-          addIssue(ctx, "fee", "Fee harus bilangan bulat tidak negatif.");
-        } else if (candidate.amount !== undefined && candidate.fee >= candidate.amount) {
-          addIssue(ctx, "fee", "Fee harus lebih kecil dari Amount.");
+      } else if (accountCount >= 2) {
+        const destinationAccount = findAccount(config, candidate.destination);
+        if (!destinationAccount) {
+          addIssue(ctx, "destination", `Destination "${candidate.destination}" tidak dikenal.`);
+        } else if (account && destinationAccount.id === account.id) {
+          addIssue(ctx, "destination", "Account sumber dan tujuan tidak boleh sama.");
         }
+      } else {
+        addIssue(ctx, "destination", "Destination tidak didukung untuk jenis transaksi ini.");
       }
-      if (!isCustomer && candidate.fee !== undefined) {
-        addIssue(ctx, "fee", "Fee tidak didukung untuk jenis transaksi ini.");
-      }
+    }
 
-      if (type.note === "required" && (candidate.note === undefined || candidate.note.trim() === "")) {
-        addIssue(ctx, "note", "Note wajib diisi.");
+    if (candidate.amount !== undefined && !isPositiveWhole(candidate.amount)) {
+      addIssue(ctx, "amount", "Amount harus bilangan bulat positif.");
+    }
+
+    if (isCustomer && candidate.fee !== undefined) {
+      if (!isNonNegativeWhole(candidate.fee)) {
+        addIssue(ctx, "fee", "Fee harus bilangan bulat tidak negatif.");
+      } else if (candidate.amount !== undefined && candidate.fee >= candidate.amount) {
+        addIssue(ctx, "fee", "Fee harus lebih kecil dari Amount.");
       }
-    });
+    }
+    if (!isCustomer && candidate.fee !== undefined) {
+      addIssue(ctx, "fee", "Fee tidak didukung untuk jenis transaksi ini.");
+    }
+
+    if (type.note === "required" && (candidate.note === undefined || candidate.note.trim() === "")) {
+      addIssue(ctx, "note", "Note wajib diisi.");
+    }
+  });
 }
 
 /** Validates a candidate and resolves it against the configured vocabulary. */
