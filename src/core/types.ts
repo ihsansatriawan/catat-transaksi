@@ -91,7 +91,7 @@ export type ButtonAction = {
 };
 
 export type PreviewAction = {
-  id: "save" | "cancel";
+  id: ButtonActionName;
   label: string;
 };
 
@@ -104,6 +104,7 @@ export type PreviewMessage = {
 export type OutcomeMessage = {
   transactionId: string;
   text: string;
+  actions?: PreviewAction[];
 };
 
 /** The core's outgoing requests, implemented by each Channel adapter. */

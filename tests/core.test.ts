@@ -44,6 +44,16 @@ function saveAction(transactionId = TRANSACTION_ID): ButtonAction {
   };
 }
 
+function retryAction(transactionId = TRANSACTION_ID): ButtonAction {
+  return {
+    channel: "telegram",
+    chatId: "123",
+    senderId: TEST_ADMIN.telegramUserId,
+    action: "retry",
+    transactionId,
+  };
+}
+
 function incoming(overrides: Partial<IncomingMessage> = {}): IncomingMessage {
   return {
     channel: "telegram",
@@ -346,22 +356,16 @@ describe("button action", () => {
     expect(store.rows).toHaveLength(1);
   });
 
-  it("shows no outcome when the append fails", async () => {
+  it("shows BELUM tersimpan with Coba lagi, never Tersimpan, when every append fails", async () => {
     const { core, channel, store } = await createPreview();
-    store.append = async () => {
-      throw new Error("sheet down");
-    };
+    store.faultNextAppends("fail", "timeout", "fail");
 
-    await expect(
-      core.handleButtonAction({
-        channel: "telegram",
-        chatId: "123",
-        senderId: TEST_ADMIN.telegramUserId,
-        action: "save",
-        transactionId: TRANSACTION_ID,
-      }),
-    ).rejects.toThrow("sheet down");
-    expect(channel.outcomes).toHaveLength(0);
+    await core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(0);
+    expect(channel.outcomes).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("BELUM tersimpan");
+    expect(channel.outcomes[0]!.outcome.text).not.toContain("✅ Tersimpan");
   });
 
   it("ignores a button action from a sender who is not a configured Admin", async () => {
@@ -478,5 +482,129 @@ describe("unknown Preview after a restart", () => {
     await restarted.core.handleButtonAction({ ...saveAction(), senderId: "999" });
     expect(store.rows).toHaveLength(0);
     expect(restarted.channel.outcomes).toHaveLength(0);
+  });
+});
+
+describe("reliable saving", () => {
+  async function createPreviewWithFailedSaves(store: InMemoryStore) {
+    const harness = createHarness({ store });
+    await harness.core.handleIncomingMessage(incoming());
+    store.faultNextAppends("fail", "timeout", "fail");
+    await harness.core.handleButtonAction(saveAction());
+    return harness;
+  }
+
+  it("retries a failed append and saves on a later attempt", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming());
+    store.faultNextAppends("fail");
+
+    await core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("Tersimpan");
+  });
+
+  it("retries a timed-out append and saves on a later attempt", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming());
+    store.faultNextAppends("timeout", "fail");
+
+    await core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("Tersimpan");
+  });
+
+  it("shows BELUM tersimpan with a Coba lagi button after three failed attempts", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming());
+    store.faultNextAppends("fail", "timeout", "fail");
+
+    await core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(0);
+    expect(channel.outcomes).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("BELUM tersimpan");
+    expect(channel.outcomes[0]!.outcome.text).not.toContain("✅ Tersimpan");
+    expect(channel.outcomes[0]!.outcome.actions).toEqual([{ id: "retry", label: "Coba lagi" }]);
+  });
+
+  it("treats a row that landed but reported failure as saved on the next attempt", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming());
+    store.faultNextAppends("land-then-fail");
+
+    await core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("Tersimpan");
+  });
+
+  it("keeps exactly one row when the last attempt lands but reports failure, then Coba lagi", async () => {
+    const store = new InMemoryStore();
+    const { core, channel } = createHarness({ store });
+    await core.handleIncomingMessage(incoming());
+    store.faultNextAppends("fail", "fail", "land-then-fail");
+
+    await core.handleButtonAction(saveAction());
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("BELUM tersimpan");
+
+    await core.handleButtonAction(retryAction());
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[1]!.outcome.text).toContain("Tersimpan");
+  });
+
+  it("Coba lagi reuses the same Transaction ID while the Preview is within its time-to-live", async () => {
+    const store = new InMemoryStore();
+    const { core, channel, clock } = await createPreviewWithFailedSaves(store);
+    clock.advance(1_000);
+
+    await core.handleButtonAction(retryAction());
+
+    expect(store.rows).toHaveLength(1);
+    expect(store.rows[0]!.id).toBe(TRANSACTION_ID);
+    expect(channel.outcomes[1]!.outcome.text).toContain("Tersimpan");
+  });
+
+  it("Coba lagi after the time-to-live behaves like an expired Preview", async () => {
+    const store = new InMemoryStore();
+    const { core, channel, clock } = await createPreviewWithFailedSaves(store);
+    clock.advance(PREVIEW_TTL_MS);
+
+    await core.handleButtonAction(retryAction());
+
+    expect(store.rows).toHaveLength(0);
+    expect(channel.outcomes[1]!.outcome.text).toContain("Kedaluwarsa");
+  });
+
+  it("Coba lagi on a Preview the bot no longer holds checks the store instead of saving", async () => {
+    const store = new InMemoryStore();
+    const first = await createPreviewWithFailedSaves(store);
+    expect(first.channel.outcomes[0]!.outcome.text).toContain("BELUM tersimpan");
+
+    const restarted = createHarness({ store });
+    await restarted.core.handleButtonAction(retryAction());
+
+    expect(store.rows).toHaveLength(0);
+    expect(restarted.channel.outcomes[0]!.outcome.text).toBe(
+      "⌛ Preview kedaluwarsa, kirim ulang pesannya",
+    );
+  });
+
+  it("never produces a second row when the same message is delivered again", async () => {
+    const store = new InMemoryStore();
+    const first = createHarness({ store });
+    await first.core.handleIncomingMessage(incoming());
+    await first.core.handleButtonAction(saveAction());
+    expect(store.rows).toHaveLength(1);
+
+    // Telegram re-delivers the same message after a restart.
+    const restarted = createHarness({ store });
+    await restarted.core.handleIncomingMessage(incoming());
+    await restarted.core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(1);
   });
 });
