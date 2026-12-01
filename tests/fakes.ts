@@ -85,12 +85,13 @@ export class FakeClock implements Clock {
 }
 
 export const SENT_AT = new Date("2024-01-01T00:00:00Z");
+export const PREVIEW_TTL_MS = 5 * 60 * 1000;
 
 export function createHarness(config: Config = createTestConfig()) {
   const channel = new RecordingChannel();
   const store = new InMemoryStore();
   const clock = new FakeClock();
-  const core = createCore({ channel, store, clock, config });
+  const core = createCore({ channel, store, clock, config, previewTtlMs: PREVIEW_TTL_MS });
   return { core, channel, store, clock };
 }
 
