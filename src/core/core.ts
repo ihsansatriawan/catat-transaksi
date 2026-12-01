@@ -54,16 +54,16 @@ export function createCore({ channel, store, clock, config }: CoreDeps): Core {
         return;
       }
 
+      if (isHelpCommand(event.text)) {
+        await channel.sendText(event.chatId, renderHelp(config));
+        return;
+      }
+
       if (containsSensitiveInput(event.text)) {
         console.warn(
           `Sensitive input rejected: channel=${event.channel} chatId=${event.chatId} messageId=${event.messageId} senderId=${event.senderId}`,
         );
         await channel.sendText(event.chatId, SENSITIVE_REPLY);
-        return;
-      }
-
-      if (isHelpCommand(event.text)) {
-        await channel.sendText(event.chatId, renderHelp(config));
         return;
       }
 

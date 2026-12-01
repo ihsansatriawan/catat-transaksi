@@ -23,4 +23,10 @@ describe("help", () => {
     const { channel } = await preview("/help");
     expect(channel.previews).toHaveLength(0);
   });
+
+  it("answers /help before the Sensitive Input guard", async () => {
+    const { channel } = await preview("/help 081234567890");
+    expect(channel.texts).toHaveLength(1);
+    expect(channel.texts[0]!.text).toContain("TRANSFER");
+  });
 });
