@@ -158,4 +158,22 @@ describe("amount and fee forms", () => {
     expect(channel.texts).toHaveLength(1);
     expect(store.rows).toHaveLength(0);
   });
+
+  it("explains a unit word that follows the Fee as a separate word", async () => {
+    const { channel, store } = await preview("trf bri bca 500rb 0 ribu");
+    expect(channel.previews).toHaveLength(0);
+    expect(store.rows).toHaveLength(0);
+    expect(channel.texts[0]!.text).toBe(
+      'Pesan tidak dikenali. Fee "0" diikuti kata satuan "ribu". Tulis tanpa spasi (contoh: 0ribu), dan Note tidak boleh diawali kata satuan.',
+    );
+  });
+
+  it("explains a unit word that follows the Amount as a separate word", async () => {
+    const { channel, store } = await preview("masuk kas 500 rb modal");
+    expect(channel.previews).toHaveLength(0);
+    expect(store.rows).toHaveLength(0);
+    expect(channel.texts[0]!.text).toBe(
+      'Pesan tidak dikenali. Amount "500" diikuti kata satuan "rb". Tulis tanpa spasi (contoh: 500rb), dan Note tidak boleh diawali kata satuan.',
+    );
+  });
 });

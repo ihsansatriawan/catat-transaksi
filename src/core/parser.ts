@@ -60,14 +60,22 @@ export function parseTransaction(config: Config, text: string): ParseResult {
       candidate.destination = token;
     } else if (field === "amount") {
       const value = parseAmount(token);
-      if (value === null || isAmountUnit(args[index])) {
+      if (value === null) {
         return { ok: false, errors: [`Amount "${token}" tidak valid.`] };
+      }
+      const unit = args[index];
+      if (isAmountUnit(unit)) {
+        return { ok: false, errors: [unitWordError("Amount", token, unit!)] };
       }
       candidate.amount = value;
     } else if (field === "fee") {
       const value = parseAmount(token);
-      if (value === null || isAmountUnit(args[index])) {
+      if (value === null) {
         return { ok: false, errors: [`Fee "${token}" tidak valid.`] };
+      }
+      const unit = args[index];
+      if (isAmountUnit(unit)) {
+        return { ok: false, errors: [unitWordError("Fee", token, unit!)] };
       }
       candidate.fee = value;
     }
@@ -103,4 +111,8 @@ export function parseAmount(token: string): number | null {
 
 function isAmountUnit(token: string | undefined): boolean {
   return token !== undefined && Object.prototype.hasOwnProperty.call(AMOUNT_UNITS, token.toLowerCase());
+}
+
+function unitWordError(field: "Amount" | "Fee", token: string, unit: string): string {
+  return `${field} "${token}" diikuti kata satuan "${unit}". Tulis tanpa spasi (contoh: ${token}${unit}), dan Note tidak boleh diawali kata satuan.`;
 }
