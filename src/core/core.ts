@@ -50,8 +50,8 @@ function missingInfoReply(fields: string[]): string {
   return `Informasi belum lengkap: ${fields.join(", ")}. Kirim ulang pesan lengkapnya.`;
 }
 
-function invalidExtractionReply(error: string): string {
-  return `Hasil LLM tidak valid: ${error} Kirim ulang pesannya.`;
+function invalidExtractionReply(errors: string[]): string {
+  return `Hasil LLM tidak valid: ${errors.join(" ")} Kirim ulang pesannya.`;
 }
 
 function extractorErrorReply(message: string): string {
@@ -100,7 +100,7 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
         return;
       }
 
-      await handleRuleFailure(event, admin, result.error);
+      await handleRuleFailure(event, admin, result.errors);
     },
 
     async handleButtonAction(event) {
@@ -159,10 +159,10 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
   async function handleRuleFailure(
     event: IncomingMessage,
     admin: Admin,
-    ruleError: string,
+    ruleErrors: string[],
   ): Promise<void> {
     if (!extractor) {
-      await channel.sendText(event.chatId, `Pesan tidak dikenali. ${ruleError}`);
+      await channel.sendText(event.chatId, `Pesan tidak dikenali. ${ruleErrors.join(" ")}`);
       return;
     }
 
@@ -170,7 +170,7 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
     try {
       result = await extractor.extract({
         rawMessage: event.text,
-        errors: [ruleError],
+        errors: ruleErrors,
         vocabulary: buildVocabulary(config),
       });
     } catch (error) {
@@ -194,7 +194,7 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
       case "transaction": {
         const validated = validateTransaction(config, result.candidate);
         if (!validated.ok) {
-          await channel.sendText(event.chatId, invalidExtractionReply(validated.error));
+          await channel.sendText(event.chatId, invalidExtractionReply(validated.errors));
           return;
         }
         await showPreview(event, admin, validated.transaction, "LLM");

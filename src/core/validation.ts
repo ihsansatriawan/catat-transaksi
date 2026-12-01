@@ -14,7 +14,7 @@ export type TransactionCandidate = {
 
 export type ValidationResult =
   | { ok: true; transaction: ParsedTransaction }
-  | { ok: false; error: string };
+  | { ok: false; errors: string[] };
 
 /**
  * The single schema every parser shares: the rule-based parser and, later, the
@@ -51,10 +51,7 @@ export function createTransactionSchema(config: Config) {
       }
       if (needsAmount && candidate.amount === undefined) missing.push("amount");
       if (isCustomer && candidate.fee === undefined) missing.push("fee");
-      if (missing.length > 0) {
-        for (const field of missing) addIssue(ctx, field, `Field ${field} belum diisi.`);
-        return;
-      }
+      for (const field of missing) addIssue(ctx, field, `Field ${field} belum diisi.`);
 
       const account = candidate.account === undefined ? undefined : findAccount(config, candidate.account);
       if (candidate.account !== undefined && !account) {
@@ -113,7 +110,8 @@ export function createTransactionSchema(config: Config) {
 export function validateTransaction(config: Config, candidate: TransactionCandidate): ValidationResult {
   const result = createTransactionSchema(config).safeParse(candidate);
   if (!result.success) {
-    return { ok: false, error: result.error.issues[0]?.message ?? "Transaksi tidak valid." };
+    const errors = result.error.issues.map((issue) => issue.message);
+    return { ok: false, errors: errors.length > 0 ? errors : ["Transaksi tidak valid."] };
   }
   return { ok: true, transaction: resolveTransaction(config, candidate) };
 }

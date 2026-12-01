@@ -105,6 +105,18 @@ describe("LLM fallback", () => {
     expect(request.vocabulary.destinations.map((destination) => destination.name)).toContain("BCA");
   });
 
+  it("passes every validation error to the Extractor", async () => {
+    const extractor = new StubExtractor({ kind: "missing", fields: ["fee"] });
+    const { core } = createHarness(extractor);
+
+    await core.handleIncomingMessage(incoming({ text: "trf kas dana 500rb" }));
+
+    const errors = extractor.requests[0]!.errors.join(" ");
+    expect(errors).toMatch(/fee/i);
+    expect(errors).toMatch(/account/i);
+    expect(errors).toMatch(/destination/i);
+  });
+
   it("replies with the validation error and never calls the Extractor when the LLM is disabled", async () => {
     const { core, channel, store } = createHarness();
 
