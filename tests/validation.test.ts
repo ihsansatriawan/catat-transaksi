@@ -65,6 +65,18 @@ describe("shared validation rules", () => {
     },
   );
 
+  it("reports every wrong field of a message in one reply", async () => {
+    const { channel, store } = await preview("trf kas dana 500rb");
+
+    expect(channel.previews).toHaveLength(0);
+    expect(channel.texts).toHaveLength(1);
+    const reply = channel.texts[0]!.text;
+    expect(reply).toMatch(/fee/i);
+    expect(reply).toMatch(/account/i);
+    expect(reply).toMatch(/destination/i);
+    expect(store.rows).toHaveLength(0);
+  });
+
   it.each([
     "trf bri bca 500rb 0",
     "setor bri bca 2jt 0",

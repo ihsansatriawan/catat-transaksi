@@ -50,8 +50,8 @@ function missingInfoReply(fields: string[]): string {
   return `Informasi belum lengkap: ${fields.join(", ")}. Kirim ulang pesan lengkapnya.`;
 }
 
-function invalidExtractionReply(error: string): string {
-  return `Hasil LLM tidak valid: ${error} Kirim ulang pesannya.`;
+function invalidExtractionReply(errors: string[]): string {
+  return `Hasil LLM tidak valid: ${errors.join(" ")} Kirim ulang pesannya.`;
 }
 
 function extractorErrorReply(message: string): string {
@@ -100,7 +100,7 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
         return;
       }
 
-      await handleRuleFailure(event, admin, result.error);
+      await handleRuleFailure(event, admin, result.errors);
     },
 
     async handleButtonAction(event) {
@@ -118,9 +118,11 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
 
       if (isExpired(preview.createdAt, clock.now(), previewTtlMs)) {
         previews.delete(event.transactionId);
+        // The row may have landed even though the save reported failure.
+        const outcome = (await storeHasRow(store, event.transactionId)) ? ALREADY_SAVED : EXPIRED;
         await channel.showOutcome(event.chatId, {
           transactionId: event.transactionId,
-          text: renderOutcomeText(EXPIRED, preview.parsed),
+          text: renderOutcomeText(outcome, preview.parsed),
         });
         return;
       }
@@ -159,10 +161,10 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
   async function handleRuleFailure(
     event: IncomingMessage,
     admin: Admin,
-    ruleError: string,
+    ruleErrors: string[],
   ): Promise<void> {
     if (!extractor) {
-      await channel.sendText(event.chatId, `Pesan tidak dikenali. ${ruleError}`);
+      await channel.sendText(event.chatId, `Pesan tidak dikenali. ${ruleErrors.join(" ")}`);
       return;
     }
 
@@ -170,7 +172,7 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
     try {
       result = await extractor.extract({
         rawMessage: event.text,
-        errors: [ruleError],
+        errors: ruleErrors,
         vocabulary: buildVocabulary(config),
       });
     } catch (error) {
@@ -194,7 +196,7 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
       case "transaction": {
         const validated = validateTransaction(config, result.candidate);
         if (!validated.ok) {
-          await channel.sendText(event.chatId, invalidExtractionReply(validated.error));
+          await channel.sendText(event.chatId, invalidExtractionReply(validated.errors));
           return;
         }
         await showPreview(event, admin, validated.transaction, "LLM");
@@ -233,12 +235,13 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
    */
   async function save(row: TransactionRow): Promise<boolean> {
     for (let attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt += 1) {
-      if (await store.exists(row.id)) return true;
       try {
+        // A row that landed even though append reported failure is found here.
+        if (await store.exists(row.id)) return true;
         await store.append(row);
         return true;
       } catch {
-        // A transient error or timeout: try the next attempt.
+        // A transient error or timeout, including a failed exists check: try the next attempt.
       }
     }
     return false;
@@ -246,11 +249,21 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
 
   /**
    * The Preview is no longer held (expired or lost on restart), so the store is
-   * the only source of truth. It is never saved from here.
+   * the only source of truth. It is never saved from here. A failed exists
+   * check must still reply, and must not claim the row was saved.
    */
   async function answerUnknownPreview(event: ButtonAction): Promise<void> {
-    const text = (await store.exists(event.transactionId)) ? ALREADY_SAVED : UNKNOWN_EXPIRED;
+    const text = (await storeHasRow(store, event.transactionId)) ? ALREADY_SAVED : UNKNOWN_EXPIRED;
     await channel.showOutcome(event.chatId, { transactionId: event.transactionId, text });
+  }
+}
+
+/** Whether the store already holds the Transaction ID. A failed check counts as absent. */
+async function storeHasRow(store: TransactionStore, transactionId: string): Promise<boolean> {
+  try {
+    return await store.exists(transactionId);
+  } catch {
+    return false;
   }
 }
 

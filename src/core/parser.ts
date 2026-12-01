@@ -11,7 +11,7 @@ export type ParsedTransaction = {
   note?: string;
 };
 
-export type ParseResult = { ok: true; transaction: ParsedTransaction } | { ok: false; error: string };
+export type ParseResult = { ok: true; transaction: ParsedTransaction } | { ok: false; errors: string[] };
 
 const AMOUNT_UNITS: Record<string, number> = {
   rb: 1_000,
@@ -28,18 +28,18 @@ const AMOUNT_PATTERN = /^(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d+))?(rb|ribu|k|jt|juta)
 export function parseTransaction(config: Config, text: string): ParseResult {
   const trimmed = text.trim();
   if (trimmed === "") {
-    return { ok: false, error: "Pesan kosong." };
+    return { ok: false, errors: ["Pesan kosong."] };
   }
   // Exactly one Transaction per message: a second one must never be swallowed into the Note.
   if (trimmed.split("\n").length > 1) {
-    return { ok: false, error: "Kirim satu transaksi per pesan." };
+    return { ok: false, errors: ["Kirim satu transaksi per pesan."] };
   }
 
   const tokens = trimmed.split(/\s+/).filter(Boolean);
   const keyword = tokens[0]!;
   const type = findTransactionType(config, keyword);
   if (!type) {
-    return { ok: false, error: `Jenis transaksi "${keyword}" tidak dikenal.` };
+    return { ok: false, errors: [`Jenis transaksi "${keyword}" tidak dikenal.`] };
   }
 
   const args = tokens.slice(1);
@@ -61,20 +61,26 @@ export function parseTransaction(config: Config, text: string): ParseResult {
     } else if (field === "amount") {
       const value = parseAmount(token);
       if (value === null || isAmountUnit(args[index])) {
-        return { ok: false, error: `Amount "${token}" tidak valid.` };
+        return { ok: false, errors: [`Amount "${token}" tidak valid.`] };
       }
       candidate.amount = value;
     } else if (field === "fee") {
       const value = parseAmount(token);
       if (value === null || isAmountUnit(args[index])) {
-        return { ok: false, error: `Fee "${token}" tidak valid.` };
+        return { ok: false, errors: [`Fee "${token}" tidak valid.`] };
       }
       candidate.fee = value;
     }
   }
 
   const noteTokens = args.slice(index);
-  if (noteTokens.length > 0) candidate.note = noteTokens.join(" ");
+  if (noteTokens.length > 0) {
+    // A Note that starts with a Type keyword is a second Transaction in disguise.
+    if (findTransactionType(config, noteTokens[0]!)) {
+      return { ok: false, errors: ["Kirim satu transaksi per pesan."] };
+    }
+    candidate.note = noteTokens.join(" ");
+  }
 
   return validateTransaction(config, candidate);
 }

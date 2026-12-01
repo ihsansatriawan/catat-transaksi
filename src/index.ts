@@ -9,7 +9,7 @@ async function main(): Promise<void> {
   const env = loadEnv();
   const store = createGoogleSheetsStore(env, config.sheet);
   const extractor = env.LLM_ENABLED
-    ? createOpenRouterExtractor(config, {
+    ? createOpenRouterExtractor({
         baseUrl: env.LLM_BASE_URL,
         apiKey: env.LLM_API_KEY,
         model: env.LLM_MODEL,

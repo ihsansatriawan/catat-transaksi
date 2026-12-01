@@ -4,6 +4,7 @@ import { sheet } from "../src/config/sheets.js";
 import { transactionTypes } from "../src/config/transactions.js";
 import { createCore } from "../src/core/core.js";
 import type {
+  ButtonAction,
   Channel,
   Clock,
   Config,
@@ -16,6 +17,7 @@ import type {
   TransactionRow,
   TransactionStore,
 } from "../src/core/types.js";
+import { start } from "../src/startup.js";
 
 export const TEST_ADMIN = { id: "budi", name: "Budi", telegramUserId: "111" };
 export const SECOND_ADMIN = { id: "siti", name: "Siti", telegramUserId: "222" };
@@ -62,13 +64,22 @@ export class InMemoryStore implements TransactionStore {
   /** The header row readHeader() returns. Set it before starting. */
   header: string[] = [];
   private readonly appendFaults: StoreFault[] = [];
+  private readonly existsFaults: StoreFault[] = [];
 
   /** Queues faults for the next append() calls, in order. */
   faultNextAppends(...faults: StoreFault[]): void {
     this.appendFaults.push(...faults);
   }
 
+  /** Queues faults for the next exists() calls, in order. */
+  faultNextExists(...faults: StoreFault[]): void {
+    this.existsFaults.push(...faults);
+  }
+
   async exists(transactionId: string): Promise<boolean> {
+    const fault = this.existsFaults.shift();
+    if (fault === "fail") throw new Error("sheet exists check failed");
+    if (fault === "timeout") throw new Error("sheet exists check timed out");
     return this.rows.some((row) => row.id === transactionId);
   }
 
@@ -140,15 +151,29 @@ export class StubExtractor implements Extractor {
   }
 }
 
-export function createHarness(config: Config = createTestConfig(), extractor?: Extractor) {
+export type HarnessOptions = {
+  config?: Config;
+  store?: InMemoryStore;
+  previewTtlMs?: number;
+  extractor?: Extractor;
+};
+
+export function createHarness(options: HarnessOptions = {}) {
   const channel = new RecordingChannel();
-  const store = new InMemoryStore();
+  const store = options.store ?? new InMemoryStore();
   const clock = new FakeClock();
-  const core = createCore({ channel, store, clock, config, previewTtlMs: PREVIEW_TTL_MS, extractor });
+  const core = createCore({
+    channel,
+    store,
+    clock,
+    config: options.config ?? createTestConfig(),
+    previewTtlMs: options.previewTtlMs ?? PREVIEW_TTL_MS,
+    extractor: options.extractor,
+  });
   return { core, channel, store, clock };
 }
 
-export function incoming(text: string, overrides: Partial<IncomingMessage> = {}): IncomingMessage {
+export function incoming(overrides: Partial<IncomingMessage> = {}): IncomingMessage {
   return {
     channel: "telegram",
     chatId: "123",
@@ -156,15 +181,54 @@ export function incoming(text: string, overrides: Partial<IncomingMessage> = {})
     messageId: "42",
     senderId: TEST_ADMIN.telegramUserId,
     kind: "text",
-    text,
+    text: "trf bri bca 500rb 5rb",
     sentAt: SENT_AT,
     ...overrides,
   };
 }
 
+function action(name: ButtonAction["action"], transactionId: string): ButtonAction {
+  return {
+    channel: "telegram",
+    chatId: "123",
+    senderId: TEST_ADMIN.telegramUserId,
+    action: name,
+    transactionId,
+  };
+}
+
+export function saveAction(transactionId = "telegram:123:42"): ButtonAction {
+  return action("save", transactionId);
+}
+
+export function retryAction(transactionId = "telegram:123:42"): ButtonAction {
+  return action("retry", transactionId);
+}
+
 /** Sends one message through the core and returns everything the fakes recorded. */
 export async function preview(text: string, config?: Config) {
-  const harness = createHarness(config);
-  await harness.core.handleIncomingMessage(incoming(text));
+  const harness = createHarness({ config });
+  await harness.core.handleIncomingMessage(incoming({ text }));
   return harness;
+}
+
+/** A harness for the startup header check, with a fake bot start. */
+export function createStartupHarness(header: string[]) {
+  const config = createTestConfig();
+  const store = new InMemoryStore();
+  store.header = header;
+  let starts = 0;
+  return {
+    config,
+    store,
+    starts: () => starts,
+    start: () =>
+      start({
+        config,
+        store,
+        startBot: async () => {
+          starts += 1;
+        },
+      }),
+  };
 }

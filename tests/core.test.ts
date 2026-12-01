@@ -1,72 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { createCore } from "../src/core/core.js";
-import type { ButtonAction, Config, IncomingMessage } from "../src/core/types.js";
 import {
+  createHarness,
   createTestConfig,
-  FakeClock,
+  incoming,
   InMemoryStore,
-  RecordingChannel,
+  PREVIEW_TTL_MS,
+  retryAction,
+  saveAction,
   SECOND_ADMIN,
   TEST_ADMIN,
 } from "./fakes.js";
 
-const SENT_AT = new Date("2024-01-01T00:00:00Z");
 const TRANSACTION_ID = "telegram:123:42";
-const PREVIEW_TTL_MS = 5 * 60 * 1000;
-
-type HarnessOptions = {
-  config?: Config;
-  previewTtlMs?: number;
-  store?: InMemoryStore;
-};
-
-function createHarness(options: HarnessOptions = {}) {
-  const channel = new RecordingChannel();
-  const store = options.store ?? new InMemoryStore();
-  const clock = new FakeClock();
-  const core = createCore({
-    channel,
-    store,
-    clock,
-    config: options.config ?? createTestConfig(),
-    previewTtlMs: options.previewTtlMs ?? PREVIEW_TTL_MS,
-  });
-  return { core, channel, store, clock };
-}
-
-function saveAction(transactionId = TRANSACTION_ID): ButtonAction {
-  return {
-    channel: "telegram",
-    chatId: "123",
-    senderId: TEST_ADMIN.telegramUserId,
-    action: "save",
-    transactionId,
-  };
-}
-
-function retryAction(transactionId = TRANSACTION_ID): ButtonAction {
-  return {
-    channel: "telegram",
-    chatId: "123",
-    senderId: TEST_ADMIN.telegramUserId,
-    action: "retry",
-    transactionId,
-  };
-}
-
-function incoming(overrides: Partial<IncomingMessage> = {}): IncomingMessage {
-  return {
-    channel: "telegram",
-    chatId: "123",
-    chatType: "private",
-    messageId: "42",
-    senderId: TEST_ADMIN.telegramUserId,
-    kind: "text",
-    text: "trf bri bca 500rb 5rb",
-    sentAt: SENT_AT,
-    ...overrides,
-  };
-}
 
 describe("incoming message", () => {
   it("shows a Preview for a valid Transfer from a configured Admin", async () => {
@@ -410,6 +355,26 @@ describe("preview expiry", () => {
     await core.handleButtonAction(saveAction());
     expect(store.rows).toHaveLength(0);
   });
+
+  it("replies Sudah tersimpan when an expired Preview's row already landed", async () => {
+    const ttl = 5 * 60 * 1000;
+    const store = new InMemoryStore();
+    const { core, channel, clock } = createHarness({ store, previewTtlMs: ttl });
+    await core.handleIncomingMessage(incoming());
+    // The row lands on the last attempt but the append still reports failure,
+    // so the Preview stays held and the save is reported as not saved.
+    store.faultNextAppends("fail", "fail", "land-then-fail");
+    await core.handleButtonAction(saveAction());
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("BELUM tersimpan");
+
+    clock.advance(ttl);
+    await core.handleButtonAction(retryAction());
+
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[1]!.outcome.text).toContain("Sudah tersimpan");
+    expect(channel.outcomes[1]!.outcome.text).not.toContain("Kedaluwarsa");
+  });
 });
 
 describe("sender-only actions", () => {
@@ -483,6 +448,19 @@ describe("unknown Preview after a restart", () => {
     expect(store.rows).toHaveLength(0);
     expect(restarted.channel.outcomes).toHaveLength(0);
   });
+
+  it("still replies when the exists check errors, without claiming it was saved", async () => {
+    const store = new InMemoryStore();
+    const restarted = createHarness({ store });
+    store.faultNextExists("fail");
+
+    await restarted.core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(0);
+    expect(restarted.channel.outcomes).toHaveLength(1);
+    expect(restarted.channel.outcomes[0]!.outcome.text).not.toContain("Sudah tersimpan");
+    expect(restarted.channel.outcomes[0]!.outcome.text).toContain("kedaluwarsa");
+  });
 });
 
 describe("reliable saving", () => {
@@ -539,6 +517,30 @@ describe("reliable saving", () => {
 
     expect(store.rows).toHaveLength(1);
     expect(channel.outcomes[0]!.outcome.text).toContain("Tersimpan");
+  });
+
+  it("counts a failing exists check as a failed attempt and retries", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming());
+    store.faultNextExists("fail");
+
+    await core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("Tersimpan");
+  });
+
+  it("shows BELUM tersimpan with Coba lagi after three failed exists checks", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming());
+    store.faultNextExists("fail", "timeout", "fail");
+
+    await core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(0);
+    expect(channel.outcomes).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("BELUM tersimpan");
+    expect(channel.outcomes[0]!.outcome.actions).toEqual([{ id: "retry", label: "Coba lagi" }]);
   });
 
   it("keeps exactly one row when the last attempt lands but reports failure, then Coba lagi", async () => {
@@ -606,5 +608,32 @@ describe("reliable saving", () => {
     await restarted.core.handleButtonAction(saveAction());
 
     expect(store.rows).toHaveLength(1);
+  });
+});
+
+describe("one Transaction per message", () => {
+  it.each([
+    "trf bri bca 500rb 5rb trf bri bni 100rb 2rb",
+    "trf bri bca 500rb 5rb transfer bri bni",
+    "keluar kas 20rb mutasi bri kas 5jt",
+  ])("rejects %s because the Note starts with a Type keyword", async (text) => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming({ text }));
+
+    expect(channel.previews).toHaveLength(0);
+    expect(channel.texts).toHaveLength(1);
+    expect(channel.texts[0]!.text).toMatch(/satu transaksi/i);
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it.each([
+    "keluar kas 20rb uang masuk",
+    "masuk kas 500rb tambahan modal",
+    "trf bri bca 500rb 5rb titipan bu ani",
+  ])("accepts %s because the Note does not start with a Type keyword", async (text) => {
+    const { core, channel } = createHarness();
+    await core.handleIncomingMessage(incoming({ text }));
+
+    expect(channel.previews).toHaveLength(1);
   });
 });
