@@ -1,72 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { createCore } from "../src/core/core.js";
-import type { ButtonAction, Config, IncomingMessage } from "../src/core/types.js";
 import {
+  createHarness,
   createTestConfig,
-  FakeClock,
+  incoming,
   InMemoryStore,
-  RecordingChannel,
+  PREVIEW_TTL_MS,
+  retryAction,
+  saveAction,
   SECOND_ADMIN,
   TEST_ADMIN,
 } from "./fakes.js";
 
-const SENT_AT = new Date("2024-01-01T00:00:00Z");
 const TRANSACTION_ID = "telegram:123:42";
-const PREVIEW_TTL_MS = 5 * 60 * 1000;
-
-type HarnessOptions = {
-  config?: Config;
-  previewTtlMs?: number;
-  store?: InMemoryStore;
-};
-
-function createHarness(options: HarnessOptions = {}) {
-  const channel = new RecordingChannel();
-  const store = options.store ?? new InMemoryStore();
-  const clock = new FakeClock();
-  const core = createCore({
-    channel,
-    store,
-    clock,
-    config: options.config ?? createTestConfig(),
-    previewTtlMs: options.previewTtlMs ?? PREVIEW_TTL_MS,
-  });
-  return { core, channel, store, clock };
-}
-
-function saveAction(transactionId = TRANSACTION_ID): ButtonAction {
-  return {
-    channel: "telegram",
-    chatId: "123",
-    senderId: TEST_ADMIN.telegramUserId,
-    action: "save",
-    transactionId,
-  };
-}
-
-function retryAction(transactionId = TRANSACTION_ID): ButtonAction {
-  return {
-    channel: "telegram",
-    chatId: "123",
-    senderId: TEST_ADMIN.telegramUserId,
-    action: "retry",
-    transactionId,
-  };
-}
-
-function incoming(overrides: Partial<IncomingMessage> = {}): IncomingMessage {
-  return {
-    channel: "telegram",
-    chatId: "123",
-    chatType: "private",
-    messageId: "42",
-    senderId: TEST_ADMIN.telegramUserId,
-    kind: "text",
-    text: "trf bri bca 500rb 5rb",
-    sentAt: SENT_AT,
-    ...overrides,
-  };
-}
 
 describe("incoming message", () => {
   it("shows a Preview for a valid Transfer from a configured Admin", async () => {

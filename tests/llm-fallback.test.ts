@@ -1,18 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createCore } from "../src/core/core.js";
-import type { ButtonAction, IncomingMessage } from "../src/core/types.js";
-import {
-  createTestConfig,
-  FakeClock,
-  InMemoryStore,
-  RecordingChannel,
-  StubExtractor,
-  TEST_ADMIN,
-} from "./fakes.js";
-
-const SENT_AT = new Date("2024-01-01T00:00:00Z");
-const TRANSACTION_ID = "telegram:123:42";
-const PREVIEW_TTL_MS = 5 * 60 * 1000;
+import { createHarness, incoming, saveAction, StubExtractor } from "./fakes.js";
 
 const CANDIDATE = {
   type: "TRANSFER",
@@ -22,49 +9,10 @@ const CANDIDATE = {
   fee: 5000,
 };
 
-function createHarness(extractor?: StubExtractor) {
-  const channel = new RecordingChannel();
-  const store = new InMemoryStore();
-  const clock = new FakeClock();
-  const core = createCore({
-    channel,
-    store,
-    clock,
-    config: createTestConfig(),
-    previewTtlMs: PREVIEW_TTL_MS,
-    extractor,
-  });
-  return { core, channel, store, clock };
-}
-
-function incoming(overrides: Partial<IncomingMessage> = {}): IncomingMessage {
-  return {
-    channel: "telegram",
-    chatId: "123",
-    chatType: "private",
-    messageId: "42",
-    senderId: TEST_ADMIN.telegramUserId,
-    kind: "text",
-    text: "trf bri bcaa 500rb 5rb",
-    sentAt: SENT_AT,
-    ...overrides,
-  };
-}
-
-function saveAction(transactionId = TRANSACTION_ID): ButtonAction {
-  return {
-    channel: "telegram",
-    chatId: "123",
-    senderId: TEST_ADMIN.telegramUserId,
-    action: "save",
-    transactionId,
-  };
-}
-
 describe("LLM fallback", () => {
   it("never calls the Extractor for a valid rule-based message", async () => {
     const extractor = new StubExtractor({ kind: "transaction", candidate: CANDIDATE });
-    const { core, channel } = createHarness(extractor);
+    const { core, channel } = createHarness({ extractor });
 
     await core.handleIncomingMessage(incoming({ text: "trf bri bca 500rb 5rb" }));
 
@@ -75,9 +23,9 @@ describe("LLM fallback", () => {
 
   it("calls the Extractor on a rule-based failure and shows a Preview with the LLM parser", async () => {
     const extractor = new StubExtractor({ kind: "transaction", candidate: CANDIDATE });
-    const { core, channel, store } = createHarness(extractor);
+    const { core, channel, store } = createHarness({ extractor });
 
-    await core.handleIncomingMessage(incoming());
+    await core.handleIncomingMessage(incoming({ text: "trf bri bcaa 500rb 5rb" }));
 
     expect(extractor.requests).toHaveLength(1);
     expect(channel.previews).toHaveLength(1);
@@ -93,7 +41,7 @@ describe("LLM fallback", () => {
 
   it("sends the raw message, the rule-based errors and the allowed vocabulary", async () => {
     const extractor = new StubExtractor({ kind: "transaction", candidate: CANDIDATE });
-    const { core } = createHarness(extractor);
+    const { core } = createHarness({ extractor });
 
     await core.handleIncomingMessage(incoming({ text: "trf bri bcaa 500rb 5rb" }));
 
@@ -107,7 +55,7 @@ describe("LLM fallback", () => {
 
   it("passes every validation error to the Extractor", async () => {
     const extractor = new StubExtractor({ kind: "missing", fields: ["fee"] });
-    const { core } = createHarness(extractor);
+    const { core } = createHarness({ extractor });
 
     await core.handleIncomingMessage(incoming({ text: "trf kas dana 500rb" }));
 
@@ -130,7 +78,7 @@ describe("LLM fallback", () => {
 
   it("asks for the complete message when the Extractor reports missing information", async () => {
     const extractor = new StubExtractor({ kind: "missing", fields: ["fee"] });
-    const { core, channel, store } = createHarness(extractor);
+    const { core, channel, store } = createHarness({ extractor });
 
     await core.handleIncomingMessage(incoming({ text: "trf bri bca 500rb" }));
 
@@ -143,7 +91,7 @@ describe("LLM fallback", () => {
 
   it("sends a Note that starts with a Type keyword to the Extractor", async () => {
     const extractor = new StubExtractor({ kind: "multiple" });
-    const { core, channel } = createHarness(extractor);
+    const { core, channel } = createHarness({ extractor });
 
     await core.handleIncomingMessage(
       incoming({ text: "trf bri bca 500rb 5rb trf bri bni 100rb 2rb" }),
@@ -155,7 +103,7 @@ describe("LLM fallback", () => {
 
   it("asks for one transaction at a time when the Extractor reports several", async () => {
     const extractor = new StubExtractor({ kind: "multiple" });
-    const { core, channel, store } = createHarness(extractor);
+    const { core, channel, store } = createHarness({ extractor });
 
     await core.handleIncomingMessage(incoming({ text: "trf bri bca 500rb 5rb\ntrf bri bni 100rb 5rb" }));
 
@@ -170,7 +118,7 @@ describe("LLM fallback", () => {
       kind: "transaction",
       candidate: { type: "TRANSFER", account: "BRI", destination: "BCA", amount: 500000 },
     });
-    const { core, channel, store } = createHarness(extractor);
+    const { core, channel, store } = createHarness({ extractor });
 
     await core.handleIncomingMessage(incoming({ text: "trf bri bca 500rb" }));
 
@@ -183,9 +131,9 @@ describe("LLM fallback", () => {
 
   it("replies with the reason when the Extractor errors", async () => {
     const extractor = new StubExtractor({ kind: "error", message: "upstream 500" });
-    const { core, channel, store } = createHarness(extractor);
+    const { core, channel, store } = createHarness({ extractor });
 
-    await core.handleIncomingMessage(incoming());
+    await core.handleIncomingMessage(incoming({ text: "trf bri bcaa 500rb 5rb" }));
 
     expect(channel.texts).toHaveLength(1);
     expect(channel.texts[0]!.text).toContain("upstream 500");
@@ -196,9 +144,9 @@ describe("LLM fallback", () => {
 
   it("replies with the reason when the Extractor times out", async () => {
     const extractor = new StubExtractor({ kind: "timeout" });
-    const { core, channel, store } = createHarness(extractor);
+    const { core, channel, store } = createHarness({ extractor });
 
-    await core.handleIncomingMessage(incoming());
+    await core.handleIncomingMessage(incoming({ text: "trf bri bcaa 500rb 5rb" }));
 
     expect(channel.texts).toHaveLength(1);
     expect(channel.texts[0]!.text).toMatch(/timeout/i);
@@ -209,9 +157,9 @@ describe("LLM fallback", () => {
   it("replies with the reason when the Extractor throws", async () => {
     const extractor = new StubExtractor();
     extractor.setFailure(new Error("network down"));
-    const { core, channel } = createHarness(extractor);
+    const { core, channel } = createHarness({ extractor });
 
-    await core.handleIncomingMessage(incoming());
+    await core.handleIncomingMessage(incoming({ text: "trf bri bcaa 500rb 5rb" }));
 
     expect(channel.texts).toHaveLength(1);
     expect(channel.texts[0]!.text).toContain("network down");
@@ -222,7 +170,7 @@ describe("LLM fallback", () => {
 describe("messages that never reach the Extractor", () => {
   function enabled() {
     const extractor = new StubExtractor({ kind: "transaction", candidate: CANDIDATE });
-    return { extractor, ...createHarness(extractor) };
+    return { extractor, ...createHarness({ extractor }) };
   }
 
   it("does not send Sensitive Input to the Extractor", async () => {
