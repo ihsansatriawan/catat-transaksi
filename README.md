@@ -4,7 +4,7 @@ A Telegram bot that records a BRILink **Outlet**'s money movements into a Google
 
 An **Admin** messages the bot in a private chat. The bot reads the message, shows a **Preview** with **Simpan** and **Batal** buttons, and writes a row to the `Transactions` sheet only after the Admin presses Simpan.
 
-It understands every **Transaction Type** and the standard amount forms, and `/help` lists the formats.
+It understands every **Transaction Type** and the standard amount forms, and `/help` lists the formats. When the rule-based parser cannot read a message and the LLM is enabled, an OpenRouter model extracts it, and the result goes through the same validation.
 
 ## Requirements
 
@@ -48,6 +48,13 @@ It understands every **Transaction Type** and the standard amount forms, and `/h
    | `GOOGLE_PRIVATE_KEY` | `private_key` from the JSON key, on one line with the `\n` escapes kept. |
    | `SPREADSHEET_ID` | The ID from the spreadsheet URL: `https://docs.google.com/spreadsheets/d/<ID>/edit`. |
    | `PREVIEW_TTL_MS` | How long a Preview stays open before it expires, in milliseconds. Defaults to `300000` (5 minutes). |
+   | `LLM_ENABLED` | `true` to fall back to the LLM when the rule-based parser fails, `false` to disable it. Defaults to `false`. |
+   | `LLM_BASE_URL` | The OpenAI-compatible base URL. Defaults to `https://openrouter.ai/api/v1`. |
+   | `LLM_API_KEY` | The OpenRouter API key. |
+   | `LLM_MODEL` | The OpenRouter model to use. It **must support structured outputs** on OpenRouter. |
+   | `LLM_TIMEOUT_MS` | How long to wait for the LLM before giving up, in milliseconds. Defaults to `30000`. |
+
+   The LLM fallback is optional. When `LLM_ENABLED` is on, any message the rule-based parser cannot read is sent to the Extractor, which only extracts what the message says. Its result still goes through the same validation, so an incomplete or invalid message is refused with a reason and a request to resend. When it is off, only the standard messages are understood.
 
 6. Add yourself to the Admin allowlist in [`src/config/admins.ts`](src/config/admins.ts): set your `id`, `name` and `telegramUserId`. To find your Telegram user ID, message [@userinfobot](https://t.me/userinfobot).
 
@@ -76,6 +83,19 @@ It understands every **Transaction Type** and the standard amount forms, and `/h
    - **Account**: `BRI`, **Destination**: `BCA`
    - **Amount**: `500000`, **Fee**: `5000`
    - **Parser**: `RULE_BASED`
+
+## LLM smoke test
+
+With `LLM_ENABLED=true`, `LLM_API_KEY` and `LLM_MODEL` set, send a free-form message that the rule-based parser cannot read, for example:
+
+```text
+mengirim ke BCA 500 ribu dari BRI, admin 5 ribu
+```
+
+1. The bot calls the Extractor and replies with a Preview showing `TRANSFER · BRI → BCA`, `Amount Rp500.000 · Fee Rp5.000`, and **Simpan** / **Batal** buttons.
+2. Press **Simpan**. The message is edited to `✅ Tersimpan`.
+3. Open the `Transactions` sheet and confirm the new row has **Parser**: `LLM`.
+4. Send an incomplete free-form message, for example `transfer ke BCA 500 ribu dari BRI` (no Fee). The bot replies with a reason and asks you to resend the complete message. Nothing is saved.
 
 ## Scripts
 
