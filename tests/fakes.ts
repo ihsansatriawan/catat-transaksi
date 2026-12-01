@@ -62,13 +62,22 @@ export class InMemoryStore implements TransactionStore {
   /** The header row readHeader() returns. Set it before starting. */
   header: string[] = [];
   private readonly appendFaults: StoreFault[] = [];
+  private readonly existsFaults: StoreFault[] = [];
 
   /** Queues faults for the next append() calls, in order. */
   faultNextAppends(...faults: StoreFault[]): void {
     this.appendFaults.push(...faults);
   }
 
+  /** Queues faults for the next exists() calls, in order. */
+  faultNextExists(...faults: StoreFault[]): void {
+    this.existsFaults.push(...faults);
+  }
+
   async exists(transactionId: string): Promise<boolean> {
+    const fault = this.existsFaults.shift();
+    if (fault === "fail") throw new Error("sheet exists check failed");
+    if (fault === "timeout") throw new Error("sheet exists check timed out");
     return this.rows.some((row) => row.id === transactionId);
   }
 

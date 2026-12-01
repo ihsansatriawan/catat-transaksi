@@ -483,6 +483,19 @@ describe("unknown Preview after a restart", () => {
     expect(store.rows).toHaveLength(0);
     expect(restarted.channel.outcomes).toHaveLength(0);
   });
+
+  it("still replies when the exists check errors, without claiming it was saved", async () => {
+    const store = new InMemoryStore();
+    const restarted = createHarness({ store });
+    store.faultNextExists("fail");
+
+    await restarted.core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(0);
+    expect(restarted.channel.outcomes).toHaveLength(1);
+    expect(restarted.channel.outcomes[0]!.outcome.text).not.toContain("Sudah tersimpan");
+    expect(restarted.channel.outcomes[0]!.outcome.text).toContain("kedaluwarsa");
+  });
 });
 
 describe("reliable saving", () => {
@@ -539,6 +552,30 @@ describe("reliable saving", () => {
 
     expect(store.rows).toHaveLength(1);
     expect(channel.outcomes[0]!.outcome.text).toContain("Tersimpan");
+  });
+
+  it("counts a failing exists check as a failed attempt and retries", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming());
+    store.faultNextExists("fail");
+
+    await core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("Tersimpan");
+  });
+
+  it("shows BELUM tersimpan with Coba lagi after three failed exists checks", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming());
+    store.faultNextExists("fail", "timeout", "fail");
+
+    await core.handleButtonAction(saveAction());
+
+    expect(store.rows).toHaveLength(0);
+    expect(channel.outcomes).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("BELUM tersimpan");
+    expect(channel.outcomes[0]!.outcome.actions).toEqual([{ id: "retry", label: "Coba lagi" }]);
   });
 
   it("keeps exactly one row when the last attempt lands but reports failure, then Coba lagi", async () => {

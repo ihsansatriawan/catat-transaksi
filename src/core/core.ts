@@ -233,12 +233,13 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
    */
   async function save(row: TransactionRow): Promise<boolean> {
     for (let attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt += 1) {
-      if (await store.exists(row.id)) return true;
       try {
+        // A row that landed even though append reported failure is found here.
+        if (await store.exists(row.id)) return true;
         await store.append(row);
         return true;
       } catch {
-        // A transient error or timeout: try the next attempt.
+        // A transient error or timeout, including a failed exists check: try the next attempt.
       }
     }
     return false;
@@ -246,10 +247,16 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
 
   /**
    * The Preview is no longer held (expired or lost on restart), so the store is
-   * the only source of truth. It is never saved from here.
+   * the only source of truth. It is never saved from here. A failed exists
+   * check must still reply, and must not claim the row was saved.
    */
   async function answerUnknownPreview(event: ButtonAction): Promise<void> {
-    const text = (await store.exists(event.transactionId)) ? ALREADY_SAVED : UNKNOWN_EXPIRED;
+    let text = UNKNOWN_EXPIRED;
+    try {
+      if (await store.exists(event.transactionId)) text = ALREADY_SAVED;
+    } catch {
+      // The check itself failed: answer as expired rather than guessing.
+    }
     await channel.showOutcome(event.chatId, { transactionId: event.transactionId, text });
   }
 }
