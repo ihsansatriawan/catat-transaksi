@@ -16,22 +16,23 @@ export type ValidationResult =
   | { ok: true; transaction: ParsedTransaction }
   | { ok: false; errors: string[] };
 
+/** The fields both parsers read, before any validation. */
+export const transactionCandidateSchema = z.object({
+  type: z.string(),
+  account: z.string().optional(),
+  destination: z.string().optional(),
+  amount: z.number().optional(),
+  fee: z.number().optional(),
+  note: z.string().optional(),
+});
+
 /**
- * The single schema every parser shares: the rule-based parser and, later, the
- * LLM Extractor. It resolves the configured vocabulary and enforces the rules
+ * The single schema every parser shares: the rule-based parser and the LLM
+ * Extractor. It resolves the configured vocabulary and enforces the rules
  * that hold no matter how the fields were read.
  */
 export function createTransactionSchema(config: Config) {
-  return z
-    .object({
-      type: z.string(),
-      account: z.string().optional(),
-      destination: z.string().optional(),
-      amount: z.number().optional(),
-      fee: z.number().optional(),
-      note: z.string().optional(),
-    })
-    .superRefine((candidate, ctx) => {
+  return transactionCandidateSchema.superRefine((candidate, ctx) => {
       const type = findTransactionType(config, candidate.type);
       if (!type) {
         addIssue(ctx, "type", `Jenis transaksi "${candidate.type}" tidak dikenal.`);

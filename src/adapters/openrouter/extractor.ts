@@ -1,11 +1,10 @@
 import { z } from "zod";
 import type {
-  Config,
   ExtractionRequest,
   ExtractionResult,
   Extractor,
 } from "../../core/types.js";
-import { createTransactionSchema, type TransactionCandidate } from "../../core/validation.js";
+import { transactionCandidateSchema, type TransactionCandidate } from "../../core/validation.js";
 
 export type OpenRouterOptions = {
   baseUrl: string;
@@ -39,8 +38,8 @@ type ChatCompletionResponse = {
  * JSON schema comes from the shared Zod schema, and OpenRouter routes only to
  * providers that support the requested parameters and do not collect data.
  */
-export function createOpenRouterExtractor(config: Config, options: OpenRouterOptions): Extractor {
-  const schema = createResponseJsonSchema(config);
+export function createOpenRouterExtractor(options: OpenRouterOptions): Extractor {
+  const schema = createResponseJsonSchema();
 
   return {
     async extract(request) {
@@ -88,12 +87,25 @@ export function createOpenRouterExtractor(config: Config, options: OpenRouterOpt
   };
 }
 
-/** A strict JSON schema for the model's reply, generated from the shared Zod schema. */
-function createResponseJsonSchema(config: Config) {
+/**
+ * The strict JSON schema for the model's reply. Strict structured outputs need
+ * every property listed in `required` and `additionalProperties: false`, so
+ * each candidate field is required and nullable, and null means "not present".
+ * The field keys come from the shared candidate schema.
+ */
+export function createResponseJsonSchema() {
+  const candidate = z.object(
+    Object.fromEntries(
+      Object.entries(transactionCandidateSchema.shape).map(([key, field]) => [
+        key,
+        field instanceof z.ZodOptional ? field.unwrap().nullable() : field.nullable(),
+      ]),
+    ),
+  );
   return z.toJSONSchema(
     z.object({
       status: z.enum(["ok", "missing", "multiple"]),
-      transaction: createTransactionSchema(config).nullable(),
+      transaction: candidate.nullable(),
       missing: z.array(z.string()).nullable(),
     }),
     { target: "draft-7" },
@@ -120,7 +132,7 @@ function toExtractionResult(content: string): ExtractionResult {
   return { kind: "transaction", candidate: toCandidate(output.transaction) };
 }
 
-/** The strict schema always sends every field, so nulls become absent fields. */
+/** The strict schema requires every field, so null means the field is absent. */
 function toCandidate(raw: z.infer<typeof candidateShape>): TransactionCandidate {
   return {
     type: raw.type,
