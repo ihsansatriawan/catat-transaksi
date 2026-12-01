@@ -410,6 +410,26 @@ describe("preview expiry", () => {
     await core.handleButtonAction(saveAction());
     expect(store.rows).toHaveLength(0);
   });
+
+  it("replies Sudah tersimpan when an expired Preview's row already landed", async () => {
+    const ttl = 5 * 60 * 1000;
+    const store = new InMemoryStore();
+    const { core, channel, clock } = createHarness({ store, previewTtlMs: ttl });
+    await core.handleIncomingMessage(incoming());
+    // The row lands on the last attempt but the append still reports failure,
+    // so the Preview stays held and the save is reported as not saved.
+    store.faultNextAppends("fail", "fail", "land-then-fail");
+    await core.handleButtonAction(saveAction());
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[0]!.outcome.text).toContain("BELUM tersimpan");
+
+    clock.advance(ttl);
+    await core.handleButtonAction(retryAction());
+
+    expect(store.rows).toHaveLength(1);
+    expect(channel.outcomes[1]!.outcome.text).toContain("Sudah tersimpan");
+    expect(channel.outcomes[1]!.outcome.text).not.toContain("Kedaluwarsa");
+  });
 });
 
 describe("sender-only actions", () => {

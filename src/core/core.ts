@@ -118,9 +118,11 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
 
       if (isExpired(preview.createdAt, clock.now(), previewTtlMs)) {
         previews.delete(event.transactionId);
+        // The row may have landed even though the save reported failure.
+        const outcome = (await storeHasRow(store, event.transactionId)) ? ALREADY_SAVED : EXPIRED;
         await channel.showOutcome(event.chatId, {
           transactionId: event.transactionId,
-          text: renderOutcomeText(EXPIRED, preview.parsed),
+          text: renderOutcomeText(outcome, preview.parsed),
         });
         return;
       }
@@ -251,13 +253,17 @@ export function createCore({ channel, store, clock, config, previewTtlMs, extrac
    * check must still reply, and must not claim the row was saved.
    */
   async function answerUnknownPreview(event: ButtonAction): Promise<void> {
-    let text = UNKNOWN_EXPIRED;
-    try {
-      if (await store.exists(event.transactionId)) text = ALREADY_SAVED;
-    } catch {
-      // The check itself failed: answer as expired rather than guessing.
-    }
+    const text = (await storeHasRow(store, event.transactionId)) ? ALREADY_SAVED : UNKNOWN_EXPIRED;
     await channel.showOutcome(event.chatId, { transactionId: event.transactionId, text });
+  }
+}
+
+/** Whether the store already holds the Transaction ID. A failed check counts as absent. */
+async function storeHasRow(store: TransactionStore, transactionId: string): Promise<boolean> {
+  try {
+    return await store.exists(transactionId);
+  } catch {
+    return false;
   }
 }
 
