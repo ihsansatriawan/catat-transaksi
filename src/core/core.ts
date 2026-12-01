@@ -1,6 +1,7 @@
 import { formatTimestamp, renderOutcomeText, renderPreviewText } from "./format.js";
 import { parseTransaction, type ParsedTransaction } from "./parser.js";
 import { PreviewStore } from "./previews.js";
+import { containsSensitiveInput } from "./sensitive.js";
 import type {
   Admin,
   ButtonAction,
@@ -26,6 +27,7 @@ export type Core = {
 
 const SAVED = "✅ Tersimpan";
 const CANCELLED = "❌ Dibatalkan";
+const SENSITIVE_REPLY = "Pesan berisi data sensitif, kirim ulang tanpa PIN/OTP/nomor rekening.";
 
 export function createCore({ channel, store, clock, config }: CoreDeps): Core {
   const previews = new PreviewStore();
@@ -34,6 +36,14 @@ export function createCore({ channel, store, clock, config }: CoreDeps): Core {
     async handleIncomingMessage(event) {
       const admin = findAdmin(config, event.senderId);
       if (!admin) return;
+
+      if (containsSensitiveInput(event.text)) {
+        console.warn(
+          `Sensitive input rejected: channel=${event.channel} chatId=${event.chatId} messageId=${event.messageId} senderId=${event.senderId}`,
+        );
+        await channel.sendText(event.chatId, SENSITIVE_REPLY);
+        return;
+      }
 
       const result = parseTransaction(config, event.text);
       if (!result.ok) {
