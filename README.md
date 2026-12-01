@@ -4,7 +4,7 @@ A Telegram bot that records a BRILink **Outlet**'s money movements into a Google
 
 An **Admin** messages the bot in a private chat. The bot reads the message, shows a **Preview** with **Simpan** and **Batal** buttons, and writes a row to the `Transactions` sheet only after the Admin presses Simpan.
 
-This is the first slice: only the **Transfer** type with whole `rb`/`jt` amounts. More types and amount forms come later.
+It understands every **Transaction Type** and the standard amount forms, and `/help` lists the formats.
 
 ## Requirements
 
