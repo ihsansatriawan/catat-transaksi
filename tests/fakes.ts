@@ -44,16 +44,41 @@ export class RecordingChannel implements Channel {
   }
 }
 
+/**
+ * A fault to inject into the next append().
+ * - `fail`: the append errors and no row lands.
+ * - `timeout`: the append reports a timeout and no row lands.
+ * - `land-then-fail`: the row lands but the append still reports failure.
+ */
+export type StoreFault = "fail" | "timeout" | "land-then-fail";
+
 export class InMemoryStore implements TransactionStore {
   readonly rows: TransactionRow[] = [];
   /** The header row readHeader() returns. Set it before starting. */
   header: string[] = [];
+  private readonly appendFaults: StoreFault[] = [];
+
+  /** Queues faults for the next append() calls, in order. */
+  faultNextAppends(...faults: StoreFault[]): void {
+    this.appendFaults.push(...faults);
+  }
 
   async exists(transactionId: string): Promise<boolean> {
     return this.rows.some((row) => row.id === transactionId);
   }
 
   async append(row: TransactionRow): Promise<void> {
+    const fault = this.appendFaults.shift();
+    if (fault === "land-then-fail") {
+      this.rows.push(row);
+      throw new Error("sheet append landed but reported failure");
+    }
+    if (fault === "fail") {
+      throw new Error("sheet append failed");
+    }
+    if (fault === "timeout") {
+      throw new Error("sheet append timed out");
+    }
     this.rows.push(row);
   }
 
