@@ -15,14 +15,16 @@ import type {
 } from "../src/core/types.js";
 
 export const TEST_ADMIN = { id: "budi", name: "Budi", telegramUserId: "111" };
+export const SECOND_ADMIN = { id: "siti", name: "Siti", telegramUserId: "222" };
 
-export function createTestConfig(): Config {
+export function createTestConfig(overrides: Partial<Config> = {}): Config {
   return {
     transactionTypes,
     accounts,
     destinations,
     sheet,
     admins: [TEST_ADMIN],
+    ...overrides,
   };
 }
 
