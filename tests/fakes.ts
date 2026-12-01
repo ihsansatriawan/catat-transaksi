@@ -2,10 +2,12 @@ import { accounts } from "../src/config/accounts.js";
 import { destinations } from "../src/config/destinations.js";
 import { sheet } from "../src/config/sheets.js";
 import { transactionTypes } from "../src/config/transactions.js";
+import { createCore } from "../src/core/core.js";
 import type {
   Channel,
   Clock,
   Config,
+  IncomingMessage,
   OutcomeMessage,
   PreviewMessage,
   TransactionRow,
@@ -105,4 +107,36 @@ export class FakeClock implements Clock {
   advance(ms: number): void {
     this.current = new Date(this.current.getTime() + ms);
   }
+}
+
+export const SENT_AT = new Date("2024-01-01T00:00:00Z");
+export const PREVIEW_TTL_MS = 5 * 60 * 1000;
+
+export function createHarness(config: Config = createTestConfig()) {
+  const channel = new RecordingChannel();
+  const store = new InMemoryStore();
+  const clock = new FakeClock();
+  const core = createCore({ channel, store, clock, config, previewTtlMs: PREVIEW_TTL_MS });
+  return { core, channel, store, clock };
+}
+
+export function incoming(text: string, overrides: Partial<IncomingMessage> = {}): IncomingMessage {
+  return {
+    channel: "telegram",
+    chatId: "123",
+    chatType: "private",
+    messageId: "42",
+    senderId: TEST_ADMIN.telegramUserId,
+    kind: "text",
+    text,
+    sentAt: SENT_AT,
+    ...overrides,
+  };
+}
+
+/** Sends one message through the core and returns everything the fakes recorded. */
+export async function preview(text: string, config?: Config) {
+  const harness = createHarness(config);
+  await harness.core.handleIncomingMessage(incoming(text));
+  return harness;
 }

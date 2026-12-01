@@ -1,4 +1,4 @@
-import { formatTimestamp, renderOutcomeText, renderPreviewText } from "./format.js";
+import { formatTimestamp, renderHelp, renderOutcomeText, renderPreviewText } from "./format.js";
 import { parseTransaction, type ParsedTransaction } from "./parser.js";
 import { PreviewStore } from "./previews.js";
 import { containsSensitiveInput } from "./sensitive.js";
@@ -57,6 +57,11 @@ export function createCore({ channel, store, clock, config, previewTtlMs }: Core
 
       if (event.kind === "unsupported") {
         await channel.sendText(event.chatId, TEXT_ONLY);
+        return;
+      }
+
+      if (isHelpCommand(event.text)) {
+        await channel.sendText(event.chatId, renderHelp(config));
         return;
       }
 
@@ -175,6 +180,11 @@ function isExpired(createdAt: Date, now: Date, ttlMs: number): boolean {
 
 function findAdmin(config: Config, senderId: string): Admin | undefined {
   return config.admins.find((admin) => admin.telegramUserId === senderId);
+}
+
+function isHelpCommand(text: string): boolean {
+  const command = text.trim().split(/\s+/)[0]?.toLowerCase().split("@")[0];
+  return command === "/help" || command === "/start";
 }
 
 function buildRow(event: IncomingMessage, admin: Admin, transaction: ParsedTransaction): TransactionRow {
