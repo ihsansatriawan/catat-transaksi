@@ -141,8 +141,8 @@ describe("amount and fee forms", () => {
   });
 
   it.each(ACCEPTED_AMOUNTS)("accepts %s as the Fee", async (form, rupiah) => {
-    const { channel } = await preview(`trf bri bca 500rb ${form}`);
-    expect(channel.previews[0]!.preview.text).toContain(`Amount Rp500.000 · Fee ${rupiah}`);
+    const { channel } = await preview(`trf bri bca 5jt ${form}`);
+    expect(channel.previews[0]!.preview.text).toContain(`Amount Rp5.000.000 · Fee ${rupiah}`);
   });
 
   it.each(REJECTED_AMOUNTS)("rejects %s as an amount form", async (form) => {
