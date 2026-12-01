@@ -33,12 +33,22 @@ export function createTelegramChannel(bot: Bot): Channel {
         await bot.api.sendMessage(chatId, outcome.text, { reply_markup: keyboard });
         return;
       }
-      await bot.api.editMessageText(chatId, messageId, outcome.text, {
-        reply_markup: keyboard,
-      });
+      try {
+        await bot.api.editMessageText(chatId, messageId, outcome.text, {
+          reply_markup: keyboard,
+        });
+      } catch (error) {
+        // Pressing Simpan twice in a row produces the same text and keyboard,
+        // and Telegram then rejects the edit. That is the outcome already shown.
+        if (!isMessageNotModified(error)) throw error;
+      }
       if (!outcome.actions?.length) previewMessages.delete(outcome.transactionId);
     },
   };
+}
+
+function isMessageNotModified(error: unknown): boolean {
+  return error instanceof Error && /message is not modified/i.test(error.message);
 }
 
 function messageIdFromTransactionId(transactionId: string): string {
