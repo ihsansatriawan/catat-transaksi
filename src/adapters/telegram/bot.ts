@@ -1,0 +1,62 @@
+import { Bot } from "grammy";
+import { systemClock } from "../../core/clock.js";
+import { createCore } from "../../core/core.js";
+import type { ButtonActionName, Config, TransactionStore } from "../../core/types.js";
+import { createTelegramChannel } from "./channel.js";
+
+export type CreateTelegramBotOptions = {
+  config: Config;
+  store: TransactionStore;
+  token: string;
+};
+
+const ACTIONS: ButtonActionName[] = ["save", "cancel", "retry"];
+
+/**
+ * Builds the Telegram adapter. grammY long polling handles updates one at a time,
+ * which is what serializes saves (ADR 0002).
+ */
+export function createTelegramBot({ config, store, token }: CreateTelegramBotOptions): Bot {
+  const bot = new Bot(token);
+  const channel = createTelegramChannel(bot);
+  const core = createCore({ channel, store, clock: systemClock, config });
+
+  bot.on("message", async (ctx) => {
+    const message = ctx.message;
+    if (!message) return;
+    await core.handleIncomingMessage({
+      channel: "telegram",
+      chatId: String(message.chat.id),
+      chatType: message.chat.type === "private" ? "private" : "group",
+      messageId: String(message.message_id),
+      senderId: message.from ? String(message.from.id) : "",
+      kind: message.text ? "text" : "unsupported",
+      text: message.text ?? "",
+      sentAt: new Date(message.date * 1000),
+    });
+  });
+
+  bot.on("callback_query", async (ctx) => {
+    const query = ctx.callbackQuery;
+    const data = query.data;
+    if (!data) return;
+    const [action, messageId] = data.split(":");
+    if (!isAction(action) || messageId === undefined) return;
+
+    const chatId = query.message ? String(query.message.chat.id) : "";
+    await core.handleButtonAction({
+      channel: "telegram",
+      chatId,
+      senderId: String(query.from.id),
+      action,
+      transactionId: `telegram:${chatId}:${messageId}`,
+    });
+    await ctx.answerCallbackQuery();
+  });
+
+  return bot;
+}
+
+function isAction(value: string | undefined): value is ButtonActionName {
+  return value !== undefined && (ACTIONS as string[]).includes(value);
+}
