@@ -25,14 +25,18 @@ export function createTelegramChannel(bot: Bot): Channel {
 
     async showOutcome(chatId, outcome) {
       const messageId = previewMessages.get(outcome.transactionId);
+      const keyboard = new InlineKeyboard();
+      for (const action of outcome.actions ?? []) {
+        keyboard.text(action.label, `${action.id}:${messageIdFromTransactionId(outcome.transactionId)}`);
+      }
       if (messageId === undefined) {
-        await bot.api.sendMessage(chatId, outcome.text);
+        await bot.api.sendMessage(chatId, outcome.text, { reply_markup: keyboard });
         return;
       }
       await bot.api.editMessageText(chatId, messageId, outcome.text, {
-        reply_markup: { inline_keyboard: [] },
+        reply_markup: keyboard,
       });
-      previewMessages.delete(outcome.transactionId);
+      if (!outcome.actions?.length) previewMessages.delete(outcome.transactionId);
     },
   };
 }

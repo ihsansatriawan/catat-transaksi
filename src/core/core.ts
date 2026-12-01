@@ -30,10 +30,12 @@ const SAVED = "✅ Tersimpan";
 const CANCELLED = "❌ Dibatalkan";
 const EXPIRED = "⌛ Kedaluwarsa";
 const ALREADY_SAVED = "✅ Sudah tersimpan";
+const NOT_SAVED = "⚠️ BELUM tersimpan";
 const UNKNOWN_EXPIRED = "⌛ Preview kedaluwarsa, kirim ulang pesannya";
 const EDITED_NOT_SUPPORTED = "edit tidak didukung, kirim pesan baru";
 const TEXT_ONLY = "hanya pesan teks";
 const SENSITIVE_REPLY = "Pesan berisi data sensitif, kirim ulang tanpa PIN/OTP/nomor rekening.";
+const MAX_SAVE_ATTEMPTS = 3;
 
 export function createCore({ channel, store, clock, config, previewTtlMs }: CoreDeps): Core {
   const previews = new PreviewStore();
@@ -127,18 +129,40 @@ export function createCore({ channel, store, clock, config, previewTtlMs }: Core
         return;
       }
 
-      if (event.action === "save") {
-        if (!(await store.exists(preview.row.id))) {
-          await store.append(preview.row);
+      if (event.action === "save" || event.action === "retry") {
+        if (await save(preview.row)) {
+          previews.delete(event.transactionId);
+          await channel.showOutcome(event.chatId, {
+            transactionId: event.transactionId,
+            text: renderOutcomeText(SAVED, preview.parsed),
+          });
+          return;
         }
-        previews.delete(event.transactionId);
         await channel.showOutcome(event.chatId, {
           transactionId: event.transactionId,
-          text: renderOutcomeText(SAVED, preview.parsed),
+          text: renderOutcomeText(NOT_SAVED, preview.parsed),
+          actions: [{ id: "retry", label: "Coba lagi" }],
         });
       }
     },
   };
+
+  /**
+   * Up to 3 attempts. Each attempt checks the store first, so a row that
+   * landed even though the append reported failure is never written twice.
+   */
+  async function save(row: TransactionRow): Promise<boolean> {
+    for (let attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt += 1) {
+      if (await store.exists(row.id)) return true;
+      try {
+        await store.append(row);
+        return true;
+      } catch {
+        // A transient error or timeout: try the next attempt.
+      }
+    }
+    return false;
+  }
 
   /**
    * The Preview is no longer held (expired or lost on restart), so the store is
