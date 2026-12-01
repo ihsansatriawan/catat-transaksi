@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createCore } from "../src/core/core.js";
 import type { IncomingMessage } from "../src/core/types.js";
 import {
@@ -93,6 +93,101 @@ describe("incoming message", () => {
     expect(channel.texts[0]!.text).toMatch(/tidak dikenali/i);
     expect(channel.previews).toHaveLength(0);
     expect(store.rows).toHaveLength(0);
+  });
+});
+
+const SENSITIVE_REPLY = "Pesan berisi data sensitif, kirim ulang tanpa PIN/OTP/nomor rekening.";
+
+describe("sensitive input", () => {
+  it.each([
+    "trf bri bca 500rb 5rb pin",
+    "trf bri bca 500rb 5rb PIN",
+    "trf bri bca 500rb 5rb otp",
+    "trf bri bca 500rb 5rb password",
+    "trf bri bca 500rb 5rb sandi",
+    "trf bri bca 500rb 5rb cvv",
+    "trf bri bca 500rb 5rb kode verifikasi",
+    "trf bri bca 500rb 5rb KODE VERIFIKASI",
+  ])("rejects a message containing the whole word in %s", async (text) => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming({ text }));
+
+    expect(channel.texts).toEqual([{ chatId: "123", text: SENSITIVE_REPLY }]);
+    expect(channel.previews).toHaveLength(0);
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it("rejects a run of 10 or more digits", async () => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming({ text: "trf bri bca 500rb 5rb 1234567890" }));
+
+    expect(channel.texts).toEqual([{ chatId: "123", text: SENSITIVE_REPLY }]);
+    expect(channel.previews).toHaveLength(0);
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it.each([
+    "trf bri bca 500rb 5rb pinjaman",
+    "trf bri bca 500000 5rb",
+    "trf bri bca 500000000 5rb",
+    "keluar kas 50rb pinjaman",
+  ])("does not treat the normal message %s as sensitive", async (text) => {
+    const { core, channel } = createHarness();
+    await core.handleIncomingMessage(incoming({ text }));
+
+    expect(channel.texts.map((entry) => entry.text)).not.toContain(SENSITIVE_REPLY);
+  });
+
+  it("shows a Preview for a message where pinjaman is just a Note", async () => {
+    const { core, channel } = createHarness();
+    await core.handleIncomingMessage(incoming({ text: "trf bri bca 500rb 5rb pinjaman" }));
+
+    expect(channel.previews).toHaveLength(1);
+    expect(channel.previews[0]!.preview.text).toContain("Note: pinjaman");
+  });
+
+  it("checks authorization before the sensitive input guard", async () => {
+    const { core, channel } = createHarness();
+    await core.handleIncomingMessage(incoming({ senderId: "999", text: "pin 1234" }));
+
+    expect(channel.texts.map((entry) => entry.text)).not.toContain(SENSITIVE_REPLY);
+    expect(channel.previews).toHaveLength(0);
+  });
+
+  it("checks the sensitive input guard before parsing", async () => {
+    const { core, channel } = createHarness();
+    await core.handleIncomingMessage(incoming({ text: "trf bri bca 500rb 5rb pin" }));
+
+    expect(channel.texts).toEqual([{ chatId: "123", text: SENSITIVE_REPLY }]);
+    expect(channel.previews).toHaveLength(0);
+  });
+
+  it("replies without deleting the message from the chat", async () => {
+    const { core, channel } = createHarness();
+    await core.handleIncomingMessage(incoming({ text: "pin 1234" }));
+
+    expect(channel.texts).toHaveLength(1);
+    expect(channel.outcomes).toHaveLength(0);
+  });
+
+  it("never logs the text of a rejected message", async () => {
+    const { core } = createHarness();
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => {}),
+    );
+    try {
+      await core.handleIncomingMessage(incoming({ text: "trf bri bca 500rb 5rb 1234567890" }));
+
+      const logged = spies
+        .flatMap((spy) => spy.mock.calls.flat())
+        .map(String)
+        .join("\n");
+      expect(spies.some((spy) => spy.mock.calls.length > 0)).toBe(true);
+      expect(logged).not.toContain("1234567890");
+      expect(logged).not.toContain("trf bri bca");
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
   });
 });
 
