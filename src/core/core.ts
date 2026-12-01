@@ -2,13 +2,18 @@ import { formatTimestamp, renderHelp, renderOutcomeText, renderPreviewText } fro
 import { parseTransaction, type ParsedTransaction } from "./parser.js";
 import { PreviewStore } from "./previews.js";
 import { containsSensitiveInput } from "./sensitive.js";
+import { validateTransaction } from "./validation.js";
 import type {
   Admin,
   ButtonAction,
   Channel,
   Clock,
   Config,
+  ExtractionResult,
+  ExtractionVocabulary,
+  Extractor,
   IncomingMessage,
+  Parser,
   TransactionRow,
   TransactionStore,
 } from "./types.js";
@@ -19,6 +24,8 @@ export type CoreDeps = {
   clock: Clock;
   config: Config;
   previewTtlMs: number;
+  /** The LLM fallback. When absent, the LLM is disabled. */
+  extractor?: Extractor;
 };
 
 export type Core = {
@@ -35,9 +42,23 @@ const UNKNOWN_EXPIRED = "⌛ Preview kedaluwarsa, kirim ulang pesannya";
 const EDITED_NOT_SUPPORTED = "edit tidak didukung, kirim pesan baru";
 const TEXT_ONLY = "hanya pesan teks";
 const SENSITIVE_REPLY = "Pesan berisi data sensitif, kirim ulang tanpa PIN/OTP/nomor rekening.";
+const MULTIPLE_TRANSACTIONS_REPLY = "Kirim satu transaksi per pesan.";
+const LLM_TIMEOUT_REPLY = "LLM timeout. Kirim ulang pesannya.";
 const MAX_SAVE_ATTEMPTS = 3;
 
-export function createCore({ channel, store, clock, config, previewTtlMs }: CoreDeps): Core {
+function missingInfoReply(fields: string[]): string {
+  return `Informasi belum lengkap: ${fields.join(", ")}. Kirim ulang pesan lengkapnya.`;
+}
+
+function invalidExtractionReply(error: string): string {
+  return `Hasil LLM tidak valid: ${error} Kirim ulang pesannya.`;
+}
+
+function extractorErrorReply(message: string): string {
+  return `Gagal membaca pesan dengan LLM: ${message}. Kirim ulang pesannya.`;
+}
+
+export function createCore({ channel, store, clock, config, previewTtlMs, extractor }: CoreDeps): Core {
   const previews = new PreviewStore();
 
   return {
@@ -74,28 +95,12 @@ export function createCore({ channel, store, clock, config, previewTtlMs }: Core
       }
 
       const result = parseTransaction(config, event.text);
-      if (!result.ok) {
-        await channel.sendText(event.chatId, `Pesan tidak dikenali. ${result.error}`);
+      if (result.ok) {
+        await showPreview(event, admin, result.transaction, "RULE_BASED");
         return;
       }
 
-      const row = buildRow(event, admin, result.transaction);
-      previews.set({
-        row,
-        parsed: result.transaction,
-        senderId: event.senderId,
-        chatId: event.chatId,
-        createdAt: clock.now(),
-      });
-
-      await channel.showPreview(event.chatId, {
-        transactionId: row.id,
-        text: renderPreviewText(result.transaction),
-        actions: [
-          { id: "save", label: "Simpan" },
-          { id: "cancel", label: "Batal" },
-        ],
-      });
+      await handleRuleFailure(event, admin, result.error);
     },
 
     async handleButtonAction(event) {
@@ -148,6 +153,81 @@ export function createCore({ channel, store, clock, config, previewTtlMs }: Core
   };
 
   /**
+   * A rule-based parse or validation failure. When the LLM is enabled the
+   * Extractor is tried; otherwise the validation error is sent as-is.
+   */
+  async function handleRuleFailure(
+    event: IncomingMessage,
+    admin: Admin,
+    ruleError: string,
+  ): Promise<void> {
+    if (!extractor) {
+      await channel.sendText(event.chatId, `Pesan tidak dikenali. ${ruleError}`);
+      return;
+    }
+
+    let result: ExtractionResult;
+    try {
+      result = await extractor.extract({
+        rawMessage: event.text,
+        errors: [ruleError],
+        vocabulary: buildVocabulary(config),
+      });
+    } catch (error) {
+      await channel.sendText(event.chatId, extractorErrorReply(errorMessage(error)));
+      return;
+    }
+
+    switch (result.kind) {
+      case "missing":
+        await channel.sendText(event.chatId, missingInfoReply(result.fields));
+        return;
+      case "multiple":
+        await channel.sendText(event.chatId, MULTIPLE_TRANSACTIONS_REPLY);
+        return;
+      case "timeout":
+        await channel.sendText(event.chatId, LLM_TIMEOUT_REPLY);
+        return;
+      case "error":
+        await channel.sendText(event.chatId, extractorErrorReply(result.message));
+        return;
+      case "transaction": {
+        const validated = validateTransaction(config, result.candidate);
+        if (!validated.ok) {
+          await channel.sendText(event.chatId, invalidExtractionReply(validated.error));
+          return;
+        }
+        await showPreview(event, admin, validated.transaction, "LLM");
+      }
+    }
+  }
+
+  async function showPreview(
+    event: IncomingMessage,
+    admin: Admin,
+    transaction: ParsedTransaction,
+    parser: Parser,
+  ): Promise<void> {
+    const row = buildRow(event, admin, transaction, parser);
+    previews.set({
+      row,
+      parsed: transaction,
+      senderId: event.senderId,
+      chatId: event.chatId,
+      createdAt: clock.now(),
+    });
+
+    await channel.showPreview(event.chatId, {
+      transactionId: row.id,
+      text: renderPreviewText(transaction),
+      actions: [
+        { id: "save", label: "Simpan" },
+        { id: "cancel", label: "Batal" },
+      ],
+    });
+  }
+
+  /**
    * Up to 3 attempts. Each attempt checks the store first, so a row that
    * landed even though the append reported failure is never written twice.
    */
@@ -187,7 +267,12 @@ function isHelpCommand(text: string): boolean {
   return command === "/help" || command === "/start";
 }
 
-function buildRow(event: IncomingMessage, admin: Admin, transaction: ParsedTransaction): TransactionRow {
+function buildRow(
+  event: IncomingMessage,
+  admin: Admin,
+  transaction: ParsedTransaction,
+  parser: Parser,
+): TransactionRow {
   return {
     id: `${event.channel}:${event.chatId}:${event.messageId}`,
     timestamp: formatTimestamp(event.sentAt),
@@ -199,6 +284,33 @@ function buildRow(event: IncomingMessage, admin: Admin, transaction: ParsedTrans
     ...(transaction.fee !== undefined ? { fee: transaction.fee } : {}),
     ...(transaction.note !== undefined ? { note: transaction.note } : {}),
     rawMessage: event.text,
-    parser: "RULE_BASED",
+    parser,
   };
+}
+
+/** The allowed vocabulary the Extractor may choose from, derived from configuration. */
+function buildVocabulary(config: Config): ExtractionVocabulary {
+  return {
+    types: config.transactionTypes.map((type) => ({
+      id: type.id,
+      keyword: type.keyword,
+      aliases: type.aliases,
+    })),
+    accounts: config.accounts.map((account) => ({
+      id: account.id,
+      name: account.name,
+      kind: account.kind,
+      aliases: account.aliases,
+    })),
+    destinations: config.destinations.map((destination) => ({
+      id: destination.id,
+      name: destination.name,
+      kind: destination.kind,
+      aliases: destination.aliases,
+    })),
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
