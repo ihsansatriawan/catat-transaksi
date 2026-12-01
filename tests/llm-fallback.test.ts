@@ -141,6 +141,18 @@ describe("LLM fallback", () => {
     expect(store.rows).toHaveLength(0);
   });
 
+  it("sends a Note that starts with a Type keyword to the Extractor", async () => {
+    const extractor = new StubExtractor({ kind: "multiple" });
+    const { core, channel } = createHarness(extractor);
+
+    await core.handleIncomingMessage(
+      incoming({ text: "trf bri bca 500rb 5rb trf bri bni 100rb 2rb" }),
+    );
+
+    expect(extractor.requests).toHaveLength(1);
+    expect(channel.texts[0]!.text).toMatch(/satu transaksi/i);
+  });
+
   it("asks for one transaction at a time when the Extractor reports several", async () => {
     const extractor = new StubExtractor({ kind: "multiple" });
     const { core, channel, store } = createHarness(extractor);

@@ -665,3 +665,30 @@ describe("reliable saving", () => {
     expect(store.rows).toHaveLength(1);
   });
 });
+
+describe("one Transaction per message", () => {
+  it.each([
+    "trf bri bca 500rb 5rb trf bri bni 100rb 2rb",
+    "trf bri bca 500rb 5rb transfer bri bni",
+    "keluar kas 20rb mutasi bri kas 5jt",
+  ])("rejects %s because the Note starts with a Type keyword", async (text) => {
+    const { core, channel, store } = createHarness();
+    await core.handleIncomingMessage(incoming({ text }));
+
+    expect(channel.previews).toHaveLength(0);
+    expect(channel.texts).toHaveLength(1);
+    expect(channel.texts[0]!.text).toMatch(/satu transaksi/i);
+    expect(store.rows).toHaveLength(0);
+  });
+
+  it.each([
+    "keluar kas 20rb uang masuk",
+    "masuk kas 500rb tambahan modal",
+    "trf bri bca 500rb 5rb titipan bu ani",
+  ])("accepts %s because the Note does not start with a Type keyword", async (text) => {
+    const { core, channel } = createHarness();
+    await core.handleIncomingMessage(incoming({ text }));
+
+    expect(channel.previews).toHaveLength(1);
+  });
+});

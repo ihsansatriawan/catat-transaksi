@@ -74,7 +74,13 @@ export function parseTransaction(config: Config, text: string): ParseResult {
   }
 
   const noteTokens = args.slice(index);
-  if (noteTokens.length > 0) candidate.note = noteTokens.join(" ");
+  if (noteTokens.length > 0) {
+    // A Note that starts with a Type keyword is a second Transaction in disguise.
+    if (findTransactionType(config, noteTokens[0]!)) {
+      return { ok: false, errors: ["Kirim satu transaksi per pesan."] };
+    }
+    candidate.note = noteTokens.join(" ");
+  }
 
   return validateTransaction(config, candidate);
 }
