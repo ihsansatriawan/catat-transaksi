@@ -27,6 +27,8 @@ export type TransactionType = {
   /** Fields read from the message, in order. Any leftover tokens become the Note. */
   fields: FieldKind[];
   note: NoteRequirement;
+  /** The kind of external Destination this Type accepts, if it has one. */
+  destinationKind?: DestinationKind;
   /** A standard message for this Type, used to generate the `/help` text. */
   example: string;
 };

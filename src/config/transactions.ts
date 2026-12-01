@@ -8,6 +8,7 @@ export const transactionTypes: TransactionType[] = [
     aliases: ["transfer"],
     fields: ["account", "destination", "amount", "fee"],
     note: "optional",
+    destinationKind: "bank",
     example: "trf bri bca 500rb 5rb",
   },
   {
@@ -16,6 +17,7 @@ export const transactionTypes: TransactionType[] = [
     aliases: ["deposit"],
     fields: ["account", "destination", "amount", "fee"],
     note: "optional",
+    destinationKind: "bank",
     example: "setor bri bca 2jt 10rb",
   },
   {
@@ -32,6 +34,7 @@ export const transactionTypes: TransactionType[] = [
     aliases: ["top-up"],
     fields: ["account", "destination", "amount", "fee"],
     note: "optional",
+    destinationKind: "ewallet",
     example: "topup bri dana 100rb 2rb",
   },
   {
