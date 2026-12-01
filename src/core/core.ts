@@ -1,4 +1,4 @@
-import { formatTimestamp, renderOutcomeText, renderPreviewText } from "./format.js";
+import { formatTimestamp, renderHelp, renderOutcomeText, renderPreviewText } from "./format.js";
 import { parseTransaction, type ParsedTransaction } from "./parser.js";
 import { PreviewStore } from "./previews.js";
 import type {
@@ -34,6 +34,11 @@ export function createCore({ channel, store, clock, config }: CoreDeps): Core {
     async handleIncomingMessage(event) {
       const admin = findAdmin(config, event.senderId);
       if (!admin) return;
+
+      if (isHelpCommand(event.text)) {
+        await channel.sendText(event.chatId, renderHelp(config));
+        return;
+      }
 
       const result = parseTransaction(config, event.text);
       if (!result.ok) {
@@ -92,6 +97,11 @@ export function createCore({ channel, store, clock, config }: CoreDeps): Core {
 
 function findAdmin(config: Config, senderId: string): Admin | undefined {
   return config.admins.find((admin) => admin.telegramUserId === senderId);
+}
+
+function isHelpCommand(text: string): boolean {
+  const command = text.trim().split(/\s+/)[0]?.toLowerCase().split("@")[0];
+  return command === "/help" || command === "/start";
 }
 
 function buildRow(event: IncomingMessage, admin: Admin, transaction: ParsedTransaction): TransactionRow {
