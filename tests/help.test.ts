@@ -19,6 +19,11 @@ describe("help", () => {
     expect(channel.texts[0]!.text).toContain("TRANSFER");
   });
 
+  it("warns that a Note must not start with an amount unit", async () => {
+    const { channel } = await preview("/help");
+    expect(channel.texts[0]!.text).toMatch(/note tidak boleh diawali kata satuan/i);
+  });
+
   it("saves nothing for a help command", async () => {
     const { channel } = await preview("/help");
     expect(channel.previews).toHaveLength(0);

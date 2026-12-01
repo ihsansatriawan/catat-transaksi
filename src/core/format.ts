@@ -41,5 +41,9 @@ export function renderOutcomeText(outcome: string, transaction: ParsedTransactio
 /** Built from the same Transaction configuration the parser uses. */
 export function renderHelp(config: Config): string {
   const lines = config.transactionTypes.map((type) => `${type.id}: ${type.example}`);
-  return ["Format transaksi yang didukung:", ...lines].join("\n");
+  return [
+    "Format transaksi yang didukung:",
+    ...lines,
+    "Note tidak boleh diawali kata satuan (rb, ribu, k, jt, juta).",
+  ].join("\n");
 }

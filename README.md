@@ -141,3 +141,4 @@ Behavior comes from `src/config/`, the single source of truth used by the parser
 - **Run exactly one instance.** Telegram long polling refuses a second poller, and Previews are serialized by processing one update at a time.
 - **Previews live in memory.** They are lost on restart; the sheet is the only store.
 - Do not deploy to a serverless host.
+- **A Note must not start with an amount unit** (`rb`, `ribu`, `k`, `jt`, `juta`). The word right after an Amount is checked for a unit so that a spaced amount like `500 rb` is rejected, and that also rejects a Note that begins with one of those words.
