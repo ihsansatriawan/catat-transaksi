@@ -32,6 +32,14 @@ export function createGoogleSheetsStore(env: Env, sheet: SheetConfig): Transacti
         requestBody: { values: [toSheetRow(row, sheet.columns)] },
       });
     },
+
+    async readHeader(): Promise<string[]> {
+      const response = await sheets.spreadsheets.values.get({
+        spreadsheetId: env.SPREADSHEET_ID,
+        range: `${sheet.name}!1:1`,
+      });
+      return (response.data.values?.[0] ?? []).map(String);
+    },
   };
 }
 

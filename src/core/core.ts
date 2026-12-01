@@ -1,6 +1,7 @@
 import { formatTimestamp, renderHelp, renderOutcomeText, renderPreviewText } from "./format.js";
 import { parseTransaction, type ParsedTransaction } from "./parser.js";
 import { PreviewStore } from "./previews.js";
+import { containsSensitiveInput } from "./sensitive.js";
 import type {
   Admin,
   ButtonAction,
@@ -26,14 +27,40 @@ export type Core = {
 
 const SAVED = "✅ Tersimpan";
 const CANCELLED = "❌ Dibatalkan";
+const EDITED_NOT_SUPPORTED = "edit tidak didukung, kirim pesan baru";
+const TEXT_ONLY = "hanya pesan teks";
+const SENSITIVE_REPLY = "Pesan berisi data sensitif, kirim ulang tanpa PIN/OTP/nomor rekening.";
 
 export function createCore({ channel, store, clock, config }: CoreDeps): Core {
   const previews = new PreviewStore();
 
   return {
     async handleIncomingMessage(event) {
+      if (event.chatType === "group") return;
+
       const admin = findAdmin(config, event.senderId);
-      if (!admin) return;
+      if (!admin) {
+        await channel.sendText(event.chatId, `Akses ditolak. User ID kamu: ${event.senderId}`);
+        return;
+      }
+
+      if (event.kind === "edited") {
+        await channel.sendText(event.chatId, EDITED_NOT_SUPPORTED);
+        return;
+      }
+
+      if (event.kind === "unsupported") {
+        await channel.sendText(event.chatId, TEXT_ONLY);
+        return;
+      }
+
+      if (containsSensitiveInput(event.text)) {
+        console.warn(
+          `Sensitive input rejected: channel=${event.channel} chatId=${event.chatId} messageId=${event.messageId} senderId=${event.senderId}`,
+        );
+        await channel.sendText(event.chatId, SENSITIVE_REPLY);
+        return;
+      }
 
       if (isHelpCommand(event.text)) {
         await channel.sendText(event.chatId, renderHelp(config));

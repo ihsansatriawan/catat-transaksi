@@ -27,7 +27,7 @@ It understands every **Transaction Type** and the standard amount forms, and `/h
    ID | Timestamp | Admin | Type | Account | Destination | Amount | Fee | Note | Raw Message | Parser
    ```
 
-   The bot does not create this row.
+   At startup the bot reads this row and refuses to start if it does not match exactly, naming what it expected and what it found. The bot does not create this row.
 
 3. Create a service account in Google Cloud, enable the Google Sheets API, and create a JSON key for it.
 
@@ -38,6 +38,8 @@ It understands every **Transaction Type** and the standard amount forms, and `/h
    ```bash
    cp .env.example .env
    ```
+
+   These are all the variables the bot reads:
 
    | Variable | Meaning |
    | --- | --- |
@@ -82,6 +84,26 @@ It understands every **Transaction Type** and the standard amount forms, and `/h
 | `pnpm build` | Compile TypeScript to `dist/`. |
 | `pnpm typecheck` | Type-check without emitting. |
 | `pnpm test` | Run the Vitest suite. |
+
+## Deploy
+
+The bot is one long-running process with Previews held in memory, so:
+
+- **Run exactly one instance.** Telegram long polling refuses a second poller, and a second instance would not see the first instance's Previews.
+- **Never deploy to a serverless host.** Cold starts, several instances and suspended processes all break Previews.
+
+Build the image and run the container:
+
+```bash
+docker build -t catat-transaksi .
+
+docker run -d --name catat-transaksi \
+  --restart unless-stopped \
+  --env-file .env \
+  catat-transaksi
+```
+
+The container runs `node dist/index.js` and reads its configuration from the environment, so pass the same variables as `.env` (see the table in [Setup](#setup)). Never run two containers from the same bot token.
 
 ## Configuration
 

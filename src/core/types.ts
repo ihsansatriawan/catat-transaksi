@@ -114,6 +114,8 @@ export interface Channel {
 export interface TransactionStore {
   exists(transactionId: string): Promise<boolean>;
   append(row: TransactionRow): Promise<void>;
+  /** Reads the header row (row 1) of the sheet. */
+  readHeader(): Promise<string[]>;
 }
 
 export interface Clock {
