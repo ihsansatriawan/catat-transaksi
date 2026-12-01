@@ -1,4 +1,5 @@
 import type { ParsedTransaction } from "./parser.js";
+import type { Config } from "./types.js";
 
 const JAKARTA_TIME_ZONE = "Asia/Jakarta";
 const rupiah = new Intl.NumberFormat("id-ID");
@@ -35,4 +36,10 @@ export function renderPreviewText(transaction: ParsedTransaction): string {
 
 export function renderOutcomeText(outcome: string, transaction: ParsedTransaction): string {
   return `${outcome}\n${renderPreviewText(transaction)}`;
+}
+
+/** Built from the same Transaction configuration the parser uses. */
+export function renderHelp(config: Config): string {
+  const lines = config.transactionTypes.map((type) => `${type.id}: ${type.example}`);
+  return ["Format transaksi yang didukung:", ...lines].join("\n");
 }
