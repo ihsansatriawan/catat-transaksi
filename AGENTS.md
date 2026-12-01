@@ -18,7 +18,7 @@ Bias toward caution over speed. For trivial tasks, use judgment.
 
 ## Issue tracker
 
-Issues and specs are local markdown files in `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+Issues and specs live as GitHub issues in `ihsansatriawan/catat-transaksi` (use the `gh` CLI). See `docs/agents/issue-tracker.md`.
 
 ## Triage labels
 
